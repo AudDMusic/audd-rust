@@ -11,7 +11,7 @@ documentation = "https://docs.rs/audd"
 keywords = ["audd", "music", "recognition", "audio", "fingerprint"]
 categories = ["api-bindings", "multimedia::audio"]
 readme = "README.md"
-exclude = ["tests/integration*", "tests/fixtures/*", ".github/*"]
+exclude = ["tests/integration*", "tests/fixtures/*", ".github/*", "AGENTS.md", ".claude/*", ".cursor/*", ".windsurf/*"]
 
 [features]
 # `rustls-tls` is the default and matches the v0.2 behavior (Mozilla CA bundle,
