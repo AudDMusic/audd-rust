@@ -48,7 +48,7 @@ AUDD_OPENAPI_FIXTURES=../audd-openapi/fixtures cargo test --test contract -- --n
 - Type names use `AudD` casing (`AudD`, `AudDError`), never `Audd`.
 - Every model keeps an `extras` map (`#[serde(flatten)]`) for server fields outside the typed surface; options structs take `extra_parameters`, and typed fields win on collision.
 - Retries follow the classes in `src/retry.rs`: recognition isn't retried on a timeout after the upload, mutating stream calls aren't retried on 5xx, and `custom_catalog().add` is never retried automatically.
-- README.md is the full reference. Update it when the public API changes.
+- README.md is the full reference. Update it when the public API changes. Its Rust snippets are compiled from `tests/readme_snippets.md`: change them in both files.
 - The crate version is `version` in `Cargo.toml`. Pushing a `v*` tag runs `.github/workflows/release.yml`, which publishes to crates.io. Don't tag or publish unless asked.
 
 ## Using this SDK in another project

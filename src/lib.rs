@@ -77,7 +77,7 @@ pub use source::Source;
 pub use streams::{LongpollOptions, LongpollPoll, Streams};
 pub use version::VERSION;
 
-// Compiles every Rust snippet in the README as a doctest.
+// Compiles the README's Rust snippets as doctests; tests/readme.rs compares them with the README.
 #[cfg(doctest)]
-#[doc = include_str!("../README.md")]
+#[doc = include_str!("../tests/readme_snippets.md")]
 mod readme_doctests {}

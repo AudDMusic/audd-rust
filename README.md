@@ -22,7 +22,7 @@ Get your API token at [dashboard.audd.io](https://dashboard.audd.io). The first 
 
 Recognize from a URL:
 
-```rust,no_run
+```rust
 use audd::AudD;
 
 #[tokio::main]
@@ -39,7 +39,7 @@ async fn main() -> Result<(), audd::AudDError> {
 
 Recognize from a local file:
 
-```rust,no_run
+```rust
 use audd::{AudD, Source};
 use std::path::PathBuf;
 
@@ -60,34 +60,27 @@ async fn main() -> Result<(), audd::AudDError> {
 
 Pass the token as a string literal:
 
-```rust,no_run
-# use audd::AudD;
+```rust
 let audd = AudD::new("your-api-token");
-# let _ = audd;
 ```
 
 Or set `AUDD_API_TOKEN` in the environment and let the SDK pick it up:
 
-```rust,no_run
-# use audd::AudD;
+```rust
 let audd = AudD::from_env()?;       // errors if AUDD_API_TOKEN is unset
-# Ok::<_, audd::AudDError>(())
 ```
 
 For long-running services that rotate credentials, swap the token in place — the standard and enterprise transports both pick up the new value on their next request:
 
-```rust,no_run
-# use audd::AudD;
-# fn run(audd: AudD, fresh: String) -> Result<(), audd::AudDError> {
+```rust
 audd.set_api_token(fresh)?;
-# Ok(()) }
 ```
 
 ## What you get back
 
 `recognize` returns `Option<RecognitionResult>`. `None` means no match; `Some(r)` carries the typed metadata. By default you get the core tags plus AudD's universal song link — no metadata-block opt-in needed:
 
-```rust,no_run
+```rust
 use audd::{AudD, StreamingProvider};
 
 #[tokio::main]
@@ -114,9 +107,9 @@ async fn main() -> Result<(), audd::AudDError> {
 
 If you need provider-specific metadata blocks, opt in per call. Request only what you need — each provider you ask for adds latency:
 
-```rust,no_run
-# use audd::{AudD, RecognizeOptions};
-# async fn run(audd: AudD) -> Result<(), audd::AudDError> {
+```rust
+use audd::RecognizeOptions;
+
 let return_metadata = ["apple_music".into(), "spotify".into()];
 let Some(r) = audd
     .recognize_with("https://audd.tech/example.mp3", RecognizeOptions {
@@ -131,7 +124,6 @@ if let Some(am) = r.apple_music.as_ref() {
 if let Some(sp) = r.spotify.as_ref() {
     println!("spotify uri: {:?}", sp.uri);
 }
-# Ok(()) }
 ```
 
 Valid `return_metadata` values: `apple_music`, `spotify`, `deezer`, `musicbrainz`. The corresponding fields (`r.apple_music`, `r.spotify`, `r.deezer`, `r.musicbrainz`) are `None` when not requested.
@@ -140,9 +132,9 @@ For additional form fields the typed options don't cover — every options struc
 
 For long files (hours, days), use `recognize_enterprise` — it returns every match across every chunk:
 
-```rust,no_run
-# use audd::{AudD, EnterpriseOptions};
-# async fn run(audd: AudD) -> Result<(), audd::AudDError> {
+```rust
+use audd::EnterpriseOptions;
+
 let matches = audd.recognize_enterprise(
     "podcast.mp3",
     EnterpriseOptions { limit: Some(10), ..Default::default() },
@@ -154,7 +146,6 @@ for m in matches {
         m.artist.as_deref().unwrap_or(""),
         m.title.as_deref().unwrap_or(""));
 }
-# Ok(()) }
 ```
 
 Each `EnterpriseMatch` carries the same core tags plus `score`, `isrc`, `upc`, and a pair of offsets locating where the song plays in your file. Matches from your custom catalog carry `audio_id` instead of the public tags (`is_custom_match()` / `is_public_match()` tell them apart). `start_seconds` and `end_seconds` give that position in seconds, measured from the start of the file — precise because the SDK requests accurate offsets by default. Behind them, `start_offset`/`end_offset` are the raw fragment-relative offsets in milliseconds the server returned. Access to `isrc`, `upc`, and `score` requires a Startup plan or higher — [contact us](mailto:api@audd.io) for enterprise features.
@@ -163,32 +154,27 @@ Each `EnterpriseMatch` carries the same core tags plus `score`, `isrc`, `upc`, a
 
 Every typed model carries an `extras: HashMap<String, serde_json::Value>` populated via `#[serde(flatten)]`. It's the supported way to read fields outside the typed surface, including provider blocks the typed shape doesn't expose:
 
-```rust,no_run
-# use audd::AudD;
-# async fn run(audd: AudD) -> Result<(), audd::AudDError> {
+```rust
 let Some(r) = audd.recognize("https://audd.tech/example.mp3").await? else { return Ok(()) };
 if let Some(tidal) = r.extras.get("tidal") { println!("tidal: {tidal}"); }
-# Ok(()) }
 ```
 
 Because every public model derives `Serialize` and `Deserialize`, you can round-trip recognition results through your own logs, queues, or columnar stores without losing typed fields *or* extras:
 
-```rust,no_run
-# use audd::RecognitionResult;
-# fn run(r: RecognitionResult) -> Result<(), serde_json::Error> {
+```rust
+use audd::RecognitionResult;
+
 let bytes = serde_json::to_vec(&r)?;                     // → Kafka, S3, Postgres jsonb, …
 let back: RecognitionResult = serde_json::from_slice(&bytes)?;  // typed again, extras intact
-# Ok(()) }
 ```
 
 ## Errors
 
 Every fallible method returns `Result<T, AudDError>`. The error type is a single enum with six variants — `Api`, `Server`, `Connection`, `Serialization`, `Source`, `Configuration` — propagate with `?` and dispatch on category via the helper predicates rather than matching on numeric error codes:
 
-```rust,no_run
+```rust
 use audd::AudD;
 
-# async fn run() -> Result<(), audd::AudDError> {
 match AudD::new("bad").recognize("https://example.com/clip.mp3").await {
     Ok(_) => {}
     Err(e) if e.is_authentication() => eprintln!("check your token: {e}"),
@@ -198,7 +184,6 @@ match AudD::new("bad").recognize("https://example.com/clip.mp3").await {
     Err(e) if e.is_invalid_audio()  => eprintln!("bad input audio — {e}"),
     Err(e) => return Err(e),
 }
-# Ok(()) }
 ```
 
 The full predicate set: `is_authentication`, `is_quota`, `is_subscription`, `is_custom_catalog_access`, `is_invalid_request`, `is_invalid_audio`, `is_rate_limit`, `is_stream_limit`, `is_not_released`, `is_blocked`, `is_needs_update`, `is_api`. `AudDError::Api` carries `code`, `message`, `kind`, `http_status`, `request_id`, `requested_params`, `request_method`, `branded_message`, and the unparsed `raw_response` for advanced inspection.
@@ -207,7 +192,7 @@ The full predicate set: `is_authentication`, `is_quota`, `is_subscription`, `is_
 
 `AudD::new` covers the common case. Use `AudD::builder` to tune retries, swap in a configured `reqwest::Client` (corp proxies, mTLS, custom CA bundles, observability sidecars), or override base URLs for testing:
 
-```rust,no_run
+```rust
 use audd::AudD;
 use std::time::Duration;
 
@@ -222,7 +207,6 @@ let audd = AudD::builder("your-api-token")
     .reqwest_client(client) // shared by standard + enterprise endpoints
     .build()
     .unwrap();
-# let _ = audd;
 ```
 
 Without an injected client, the timeouts are 30 s connect / 60 s read on standard endpoints and 30 s connect / 1 h read on the enterprise endpoint. An injected client keeps its own timeouts on both endpoints, so leave its overall `timeout` unset (or at least an hour) if you call `recognize_enterprise`. Override per call with `RecognizeOptions { timeout: Some(_), .. }` or `EnterpriseOptions { timeout: Some(_), .. }`.
@@ -250,9 +234,7 @@ audd = { version = "1.6.0", default-features = false, features = ["native-tls"] 
 
 Stream recognition turns AudD into a continuous monitor for an audio stream (internet radio, Twitch, YouTube live, raw HLS/Icecast) and notifies you for every recognized song. Set up streams once, then either receive matches via a callback URL or poll for them.
 
-```rust,no_run
-# use audd::AudD;
-# async fn run(audd: AudD) -> Result<(), audd::AudDError> {
+```rust
 let streams = audd.streams();
 
 // 1. Tell AudD where to POST recognition results for your account.
@@ -273,12 +255,11 @@ for s in streams.list().await? {
         s.url.as_deref().unwrap_or(""),
         s.stream_running);
 }
-# Ok(()) }
 ```
 
 Inside your callback receiver, parse the POST body into a typed event. The SDK is web-framework-agnostic — pull the body bytes from your framework of choice (`axum`, `actix-web`, `rocket`, `hyper`, …) and pass them to `handle_callback`:
 
-```rust,no_run
+```rust
 use audd::{handle_callback, CallbackEvent};
 
 // Call this with the POST body, then answer 200 OK in every case.
@@ -306,11 +287,10 @@ See [`examples/streams_callback_handler`](./examples/streams_callback_handler.rs
 
 If hosting a callback receiver isn't an option, longpoll for events from the client side. The poll handle exposes three typed `Stream`s — matches, notifications, errors — drive them with a `tokio::select!` loop. Keep the `errors` arm: if the subscription ends, it says why (for example a `timeout` outside 1 to 120 seconds, or a network failure that outlasted the retries).
 
-```rust,no_run
-# use audd::{AudD, LongpollOptions};
+```rust
+use audd::LongpollOptions;
 use futures_util::StreamExt;
 
-# async fn run(audd: AudD) -> Result<(), audd::AudDError> {
 let radio_id = 1i64; // any integer you choose — your handle for this stream
 let mut poll = audd.streams().longpoll_by_radio_id(radio_id, LongpollOptions::default()).await?;
 
@@ -330,16 +310,14 @@ loop {
     }
 }
 poll.close().await;
-# Ok(()) }
 ```
 
 For browser widgets, embedded UIs, or anywhere you need to consume a category without leaking the API token, use the tokenless variant — same `LongpollPoll` handle, same select loop:
 
-```rust,no_run
+```rust
 use audd::{LongpollConsumer, LongpollIterateOptions};
 use futures_util::StreamExt;
 
-# async fn run() -> Result<(), audd::AudDError> {
 let consumer = LongpollConsumer::new("abc123def");
 let mut poll = consumer.iterate(LongpollIterateOptions::default());
 loop {
@@ -354,7 +332,6 @@ loop {
         else => return Ok(()),
     }
 }
-# }
 ```
 
 `audd::derive_longpoll_category(token, radio_id)` is also available as a free function for computing categories on a server and shipping them to a frontend that runs `LongpollConsumer`.
@@ -366,11 +343,8 @@ loop {
 > endpoint adds songs to your private fingerprint database for *your* account, and requires
 > separate access — contact api@audd.io if you need it.
 
-```rust,no_run
-# use audd::AudD;
-# async fn run(audd: AudD) -> Result<(), audd::AudDError> {
+```rust
 audd.custom_catalog().add(42, "https://my.song.mp3").await?;
-# Ok(()) }
 ```
 
 `add` is sent once and never retried automatically: check the error before sending it again (an upload to an `audio_id` that already holds a song replaces it).
