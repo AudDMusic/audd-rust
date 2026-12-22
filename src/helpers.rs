@@ -5,7 +5,9 @@ use serde_json::Value;
 use url::Url;
 
 use crate::errors::AudDError;
-use crate::models::{CallbackEvent, StreamCallbackMatch, StreamCallbackNotification};
+use crate::models::{
+    lenient_from_value, CallbackEvent, StreamCallbackMatch, StreamCallbackNotification,
+};
 
 /// Compute the 9-char longpoll category locally from `(api_token, radio_id)`.
 ///
@@ -55,13 +57,13 @@ pub fn handle_callback(body: impl AsRef<[u8]>) -> Result<CallbackEvent, AudDErro
 /// Returns [`AudDError::Serialization`] if the body doesn't match either the
 /// recognition or notification shape.
 pub fn parse_callback(body: Value) -> Result<CallbackEvent, AudDError> {
-    if let Some(notif_val) = body.get("notification").cloned() {
+    if let Some(notif_val) = body.get("notification").filter(|n| n.is_object()).cloned() {
         let mut notif: StreamCallbackNotification =
             serde_json::from_value(notif_val).map_err(|e| AudDError::Serialization {
                 message: format!("callback notification: {e}"),
                 raw_text: body.to_string(),
             })?;
-        notif.time = body.get("time").and_then(Value::as_i64);
+        notif.time = body.get("time").cloned().and_then(lenient_from_value);
         notif.raw_response = body;
         return Ok(CallbackEvent::Notification(notif));
     }
@@ -250,6 +252,79 @@ mod tests {
                 assert_eq!(raw_text, "not json");
             }
             other => panic!("expected Serialization, got {other:?}"),
+        }
+    }
+
+    // A field of the wrong type is `None` and costs nothing else.
+    #[test]
+    fn callback_fields_of_the_wrong_type() {
+        let ev = handle_callback(
+            br#"{"result":{"radio_id":[7],"timestamp":{"a":1},"play_length":[1],"results":[1,null,"x",{"title":7,"score":"85"}]}}"#,
+        )
+        .unwrap();
+        let m = ev.as_match().unwrap();
+        assert_eq!(
+            (m.radio_id, m.timestamp.as_deref(), m.play_length),
+            (None, None, None)
+        );
+        assert_eq!(m.song.title.as_deref(), Some("7"));
+        assert_eq!(m.song.score, Some(85));
+        assert_eq!(m.alternatives.len(), 0);
+
+        let ev = handle_callback(
+            br#"{"notification":{"radio_id":[3],"stream_running":[1],"notification_code":{"a":1},"notification_message":"can't connect"},"time":{"a":1}}"#,
+        )
+        .unwrap();
+        let n = ev.as_notification().unwrap();
+        assert_eq!(
+            (n.radio_id, n.stream_running, n.notification_code, n.time),
+            (None, None, None, None)
+        );
+        assert_eq!(n.notification_message.as_deref(), Some("can't connect"));
+    }
+
+    #[test]
+    fn callback_time_as_text() {
+        let ev = handle_callback(br#"{"notification":{"radio_id":3},"time":"1766358000"}"#);
+        assert_eq!(
+            ev.unwrap().as_notification().unwrap().time,
+            Some(1_766_358_000)
+        );
+    }
+
+    #[test]
+    fn a_notification_of_the_wrong_kind_never_hides_a_result() {
+        for notification in ["null", "\"x\"", "[]", "[1]"] {
+            let body = format!(
+                r#"{{"notification":{notification},"result":{{"results":[{{"title":"T"}}]}}}}"#
+            );
+            let ev = handle_callback(&body).unwrap_or_else(|e| panic!("{body}: {e}"));
+            assert_eq!(ev.as_match().unwrap().song.title.as_deref(), Some("T"));
+        }
+    }
+
+    #[test]
+    fn a_body_that_is_no_callback_is_a_serialization_error() {
+        for body in [
+            "",
+            "hello",
+            "null",
+            "7",
+            "\"x\"",
+            "[]",
+            "{}",
+            r#"{"notification":null}"#,
+            r#"{"notification":[]}"#,
+            r#"{"notification":"x"}"#,
+            r#"{"result":null}"#,
+            r#"{"result":[]}"#,
+            r#"{"result":"x"}"#,
+        ] {
+            let got = handle_callback(body);
+            assert!(
+                matches!(got, Err(AudDError::Serialization { .. })),
+                "{body}: {got:?}"
+            );
         }
     }
 

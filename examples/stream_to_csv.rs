@@ -224,25 +224,23 @@ async fn ensure_callback_for_listen_only(audd: &AudD) -> Result<(), Box<dyn std:
     }
 }
 
-/// Append a row per matched track. Iterates over the top song plus
-/// alternatives so variant releases land in the CSV alongside the main hit.
+/// Append the match's row. A match is one play of a song: one row, with the
+/// top match. Other candidates for the same play are in `m.alternatives`.
 fn handle_match(
     m: &StreamCallbackMatch,
     writer: &mut csv::Writer<std::fs::File>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let received_at = Utc::now().to_rfc3339();
-    for entry in std::iter::once(&m.song).chain(m.alternatives.iter()) {
-        writer.write_record([
-            received_at.as_str(),
-            &m.radio_id.map(|r| r.to_string()).unwrap_or_default(),
-            m.timestamp.as_deref().unwrap_or(""),
-            &entry.score.map(|s| s.to_string()).unwrap_or_default(),
-            entry.artist.as_deref().unwrap_or(""),
-            entry.title.as_deref().unwrap_or(""),
-            entry.album.as_deref().unwrap_or(""),
-            entry.song_link.as_deref().unwrap_or(""),
-        ])?;
-    }
+    writer.write_record([
+        received_at.as_str(),
+        &m.radio_id.map(|r| r.to_string()).unwrap_or_default(),
+        m.timestamp.as_deref().unwrap_or(""),
+        &m.song.score.map(|s| s.to_string()).unwrap_or_default(),
+        m.song.artist.as_deref().unwrap_or(""),
+        m.song.title.as_deref().unwrap_or(""),
+        m.song.album.as_deref().unwrap_or(""),
+        m.song.song_link.as_deref().unwrap_or(""),
+    ])?;
     writer.flush()?;
     println!(
         "[match] radio_id={} timestamp={} {} — {}",

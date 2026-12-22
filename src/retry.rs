@@ -101,23 +101,10 @@ fn should_retry_error(err: &AudDError, class: RetryClass) -> bool {
     };
     match class {
         RetryClass::Read => true, // any reqwest error during a read is retryable
-        RetryClass::Recognition | RetryClass::Mutating => is_pre_upload_connection_error(rerr),
+        // Only when no connection could be made (DNS, TCP, TLS). `is_request` covers more: a
+        // connection that breaks after the upload, when the server may already have the request.
+        RetryClass::Recognition | RetryClass::Mutating => rerr.is_connect(),
     }
-}
-
-/// Heuristic for "the request body never made it to the server, so retrying is safe."
-fn is_pre_upload_connection_error(err: &reqwest::Error) -> bool {
-    // reqwest doesn't expose precise lifecycle telemetry, so use the public
-    // boolean predicates plus a check for `is_request` (DNS / TCP / TLS errors
-    // surface here in 0.12). is_timeout=true with is_connect=false signals a
-    // post-upload read timeout — explicitly NOT safe for recognition retries.
-    if err.is_connect() {
-        return true;
-    }
-    if err.is_request() && !err.is_timeout() {
-        return true;
-    }
-    false
 }
 
 fn backoff_delay(attempt: u32, policy: &RetryPolicy) -> Duration {

@@ -1,6 +1,10 @@
 //! Typed models with `#[serde(flatten)] extras` on every type so unknown server
 //! fields round-trip without an SDK release.
 
+// The Napster items are deprecated for callers; this module still reads and
+// writes them.
+#![allow(deprecated)]
+
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
@@ -27,7 +31,11 @@ pub enum StreamingProvider {
     /// Deezer.
     #[serde(rename = "deezer")]
     Deezer,
-    /// Napster.
+    /// Napster. There is no URL for it any more.
+    #[deprecated(
+        since = "1.6.0",
+        note = "Napster has shut down: `streaming_url` returns `None` for it"
+    )]
     #[serde(rename = "napster")]
     Napster,
     /// YouTube. Only the `lis.tn` redirect path applies — there is no YouTube
@@ -37,8 +45,8 @@ pub enum StreamingProvider {
 }
 
 impl StreamingProvider {
-    /// Wire-name for the provider, matching the `lis.tn?<provider>` query
-    /// parameter and the `return=` field on [`crate::AudD::recognize`].
+    /// The API's name for the provider, such as its value in the `return=`
+    /// field on [`crate::AudD::recognize`].
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
@@ -47,6 +55,18 @@ impl StreamingProvider {
             Self::Deezer => "deezer",
             Self::Napster => "napster",
             Self::YouTube => "youtube",
+        }
+    }
+
+    /// What to add to a `lis.tn` link to be redirected to the provider;
+    /// `None` when there is no redirect.
+    fn lis_tn_key(self) -> Option<&'static str> {
+        match self {
+            Self::Spotify => Some("spotify"),
+            Self::AppleMusic => Some("apple"),
+            Self::Deezer => Some("deezer"),
+            Self::Napster => None,
+            Self::YouTube => Some("youtube"),
         }
     }
 }
@@ -60,11 +80,10 @@ impl std::fmt::Display for StreamingProvider {
 /// Iteration order for [`RecognitionResult::streaming_urls`] /
 /// [`EnterpriseMatch::streaming_urls`]. Matches the audd-go and audd-python
 /// reference order.
-const ALL_STREAMING_PROVIDERS: [StreamingProvider; 5] = [
+const ALL_STREAMING_PROVIDERS: [StreamingProvider; 4] = [
     StreamingProvider::Spotify,
     StreamingProvider::AppleMusic,
     StreamingProvider::Deezer,
-    StreamingProvider::Napster,
     StreamingProvider::YouTube,
 ];
 
@@ -182,19 +201,19 @@ fn bool_from_str(t: &str) -> Option<bool> {
     }
 }
 
-/// Build `"<song_link>?<provider>"` only when `song_link.host_str() == "lis.tn"`.
+/// Build `"<song_link>?<key>"` only when `song_link.host_str() == "lis.tn"`.
 ///
 /// Returns `None` for non-`lis.tn` hosts (e.g. YouTube song-links) and when
-/// `song_link` is absent. `lis.tn` 302-redirects each provider query to the
+/// `song_link` is absent. `lis.tn` 302-redirects each provider key to the
 /// matched track's page on that provider.
-fn lis_tn_streaming_url(song_link: Option<&str>, provider: &str) -> Option<String> {
+fn lis_tn_url(song_link: Option<&str>, key: &str) -> Option<String> {
     let link = song_link?;
     let parsed = Url::parse(link).ok()?;
     if parsed.host_str() != Some("lis.tn") {
         return None;
     }
     let sep = if parsed.query().is_some() { '&' } else { '?' };
-    Some(format!("{link}{sep}{provider}"))
+    Some(format!("{link}{sep}{key}"))
 }
 
 /// Apple Music metadata returned by the `apple_music` block.
@@ -384,6 +403,10 @@ pub struct DeezerMetadata {
 }
 
 /// Napster metadata returned by the `napster` block.
+#[deprecated(
+    since = "1.6.0",
+    note = "Napster has shut down, and the API no longer returns its data"
+)]
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct NapsterMetadata {
     /// Napster track ID.
@@ -559,7 +582,11 @@ pub struct RecognitionResult {
         skip_serializing_if = "Option::is_none"
     )]
     pub deezer: Option<DeezerMetadata>,
-    /// Napster metadata if requested via `return=napster`.
+    /// Napster metadata.
+    #[deprecated(
+        since = "1.6.0",
+        note = "Napster has shut down, and the API no longer returns its data"
+    )]
     #[serde(
         default,
         deserialize_with = "lenient_opt",
@@ -597,7 +624,7 @@ impl RecognitionResult {
     /// YouTube and other hosts return `None`.
     #[must_use]
     pub fn thumbnail_url(&self) -> Option<String> {
-        lis_tn_streaming_url(self.song_link.as_deref(), "thumb")
+        lis_tn_url(self.song_link.as_deref(), "thumb")
     }
 
     /// Direct or redirect URL for a streaming provider, with smart fallback.
@@ -606,10 +633,11 @@ impl RecognitionResult {
     ///
     /// 1. **Direct URL from the metadata block** when the user requested that
     ///    provider via `return=` (e.g. `apple_music.url`,
-    ///    `spotify.external_urls.spotify` / `spotify.uri`, `deezer.link`,
-    ///    `napster.href`). Direct = no redirect, faster for clients.
-    /// 2. **`lis.tn` redirect** `<song_link>?<provider>` when `song_link` is a
-    ///    `lis.tn` URL. Works regardless of whether `return=` was set.
+    ///    `spotify.external_urls.spotify` / `spotify.uri`, `deezer.link`).
+    ///    Direct = no redirect, faster for clients.
+    /// 2. **`lis.tn` redirect**, such as `<song_link>?spotify`, when
+    ///    `song_link` is a `lis.tn` URL. Works regardless of whether `return=`
+    ///    was set.
     /// 3. `None` when neither path resolves (e.g. YouTube `song_link` and the
     ///    user didn't request the provider's metadata block).
     ///
@@ -620,7 +648,7 @@ impl RecognitionResult {
         if let Some(direct) = self.direct_streaming_url(provider) {
             return Some(direct);
         }
-        lis_tn_streaming_url(self.song_link.as_deref(), provider.as_str())
+        lis_tn_url(self.song_link.as_deref(), provider.lis_tn_key()?)
     }
 
     /// Pull a direct URL out of the corresponding metadata block, if present.
@@ -654,23 +682,15 @@ impl RecognitionResult {
                 .deezer
                 .as_ref()
                 .and_then(|d| non_empty(d.link.as_deref())),
-            StreamingProvider::Napster => self.napster.as_ref().and_then(|n| {
-                n.extras
-                    .get("href")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string)
-            }),
             // YouTube: no metadata block; lis.tn redirect is the only path.
-            StreamingProvider::YouTube => None,
+            StreamingProvider::YouTube | StreamingProvider::Napster => None,
         }
     }
 
     /// Map of every provider with a resolvable URL — direct or via `lis.tn`
     /// redirect. Empty when neither path resolves for any provider.
     ///
-    /// Iteration order matches the audd-go / audd-python reference:
-    /// Spotify, Apple Music, Deezer, Napster, YouTube.
+    /// Providers: Spotify, Apple Music, Deezer, YouTube.
     #[must_use]
     pub fn streaming_urls(&self) -> HashMap<StreamingProvider, String> {
         let mut out = HashMap::new();
@@ -940,7 +960,7 @@ impl EnterpriseMatch {
     /// Cover-art URL for `lis.tn`-hosted song-links, else `None`.
     #[must_use]
     pub fn thumbnail_url(&self) -> Option<String> {
-        lis_tn_streaming_url(self.song_link.as_deref(), "thumb")
+        lis_tn_url(self.song_link.as_deref(), "thumb")
     }
 
     /// `lis.tn`-redirect URL for a streaming provider, or `None` when
@@ -950,7 +970,7 @@ impl EnterpriseMatch {
     /// the direct-URL fallback.
     #[must_use]
     pub fn streaming_url(&self, provider: StreamingProvider) -> Option<String> {
-        lis_tn_streaming_url(self.song_link.as_deref(), provider.as_str())
+        lis_tn_url(self.song_link.as_deref(), provider.lis_tn_key()?)
     }
 
     /// All providers' redirect URLs — see [`Self::streaming_url`]. Empty when
@@ -993,12 +1013,15 @@ impl EnterpriseChunkResult {
         let Some(base) = offset_to_seconds(Some(self.offset.as_str())) else {
             return;
         };
-        // ms → seconds. Offsets are small integers; the f64 cast is exact for
-        // every realistic value, so the precision-loss lint doesn't apply.
+        // Add whole milliseconds and divide once: 24 + 9.02 is
+        // 33.019999999999996, 33020 / 1000 is 33.02. Offsets are small
+        // integers; the f64 cast is exact for every realistic value, so the
+        // precision-loss lint doesn't apply.
+        let base_ms = (base * 1000.0).round();
         #[allow(clippy::cast_precision_loss)]
         for s in &mut self.songs {
-            s.start_seconds = Some(base + s.start_offset.unwrap_or(0) as f64 / 1000.0);
-            s.end_seconds = Some(base + s.end_offset.unwrap_or(0) as f64 / 1000.0);
+            s.start_seconds = Some((base_ms + s.start_offset.unwrap_or(0) as f64) / 1000.0);
+            s.end_seconds = Some((base_ms + s.end_offset.unwrap_or(0) as f64) / 1000.0);
         }
     }
 }
@@ -1128,7 +1151,11 @@ pub struct StreamCallbackSong {
         skip_serializing_if = "Option::is_none"
     )]
     pub deezer: Option<DeezerMetadata>,
-    /// Napster metadata if requested.
+    /// Napster metadata.
+    #[deprecated(
+        since = "1.6.0",
+        note = "Napster has shut down, and the API no longer returns its data"
+    )]
     #[serde(
         default,
         deserialize_with = "lenient_opt",
@@ -1142,6 +1169,13 @@ pub struct StreamCallbackSong {
         skip_serializing_if = "Option::is_none"
     )]
     pub musicbrainz: Option<Vec<MusicBrainzEntry>>,
+    /// `audio_id` of a song from your custom catalog; `None` for other songs.
+    #[serde(
+        default,
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub audio_id: Option<i64>,
     /// Forward-compat.
     #[serde(flatten)]
     pub extras: HashMap<String, Value>,
@@ -1528,6 +1562,14 @@ mod tests {
     }
 
     #[test]
+    fn stream_callback_song_from_your_catalog_has_its_audio_id() {
+        let v = json!({"radio_id": 7, "results": [{"audio_id": "42"}]});
+        let m: StreamCallbackMatch = serde_json::from_value(v).unwrap();
+        assert_eq!(m.song.audio_id, Some(42));
+        assert!(!m.song.extras.contains_key("audio_id"));
+    }
+
+    #[test]
     fn stream_callback_match_extras_capture_unknown_keys() {
         let v = json!({
             "radio_id": 1,
@@ -1874,6 +1916,24 @@ mod tests {
             r.streaming_url(StreamingProvider::YouTube).as_deref(),
             Some("https://lis.tn/abc?youtube"),
         );
+        // lis.tn's key for Apple Music is `apple`, not `apple_music`.
+        assert_eq!(
+            r.streaming_url(StreamingProvider::AppleMusic).as_deref(),
+            Some("https://lis.tn/abc?apple"),
+        );
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn napster_has_no_url() {
+        let v = json!({
+            "timecode": "00:01",
+            "song_link": "https://lis.tn/abc",
+            "napster": {"id": "n1", "href": "https://napster.com/track/n1"}
+        });
+        let r: RecognitionResult = serde_json::from_value(v).unwrap();
+        assert_eq!(r.streaming_url(StreamingProvider::Napster), None);
+        assert!(!r.streaming_urls().contains_key(&StreamingProvider::Napster));
     }
 
     #[test]
@@ -1906,7 +1966,7 @@ mod tests {
             urls.get(&StreamingProvider::Spotify).map(String::as_str),
             Some("https://lis.tn/abc?spotify"),
         );
-        assert_eq!(urls.len(), 5);
+        assert_eq!(urls.len(), 4);
     }
 
     #[test]
@@ -1972,7 +2032,11 @@ mod tests {
             ..Default::default()
         };
         let urls = m.streaming_urls();
-        assert_eq!(urls.len(), 5);
+        assert_eq!(urls.len(), 4);
+        assert_eq!(
+            urls.get(&StreamingProvider::AppleMusic).map(String::as_str),
+            Some("https://lis.tn/abc?apple"),
+        );
         assert_eq!(
             urls.get(&StreamingProvider::Spotify).map(String::as_str),
             Some("https://lis.tn/abc?spotify"),

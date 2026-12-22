@@ -65,11 +65,12 @@ pub use custom_catalog::CustomCatalog;
 pub use errors::{error_for_code, AudDError, ErrorKind};
 pub use helpers::{add_return_to_url, derive_longpoll_category, handle_callback, parse_callback};
 pub use longpoll::{LongpollConsumer, LongpollConsumerBuilder, LongpollIterateOptions};
+#[allow(deprecated)]
+pub use models::NapsterMetadata;
 pub use models::{
     AppleMusicMetadata, CallbackEvent, DeezerMetadata, EnterpriseChunkResult, EnterpriseMatch,
-    LyricsResult, MusicBrainzEntry, NapsterMetadata, RecognitionMatch, RecognitionResult,
-    SpotifyMetadata, Stream, StreamCallbackMatch, StreamCallbackNotification, StreamCallbackSong,
-    StreamingProvider,
+    LyricsResult, MusicBrainzEntry, RecognitionMatch, RecognitionResult, SpotifyMetadata, Stream,
+    StreamCallbackMatch, StreamCallbackNotification, StreamCallbackSong, StreamingProvider,
 };
 pub use retry::{RetryClass, RetryPolicy};
 pub use source::Source;

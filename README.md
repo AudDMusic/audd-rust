@@ -14,11 +14,11 @@ The API itself is so simple that it can easily be used even without an SDK: [doc
 
 ```toml
 [dependencies]
-audd = "1.5.16"
+audd = "1.6.0"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
 
-Get your API token at [dashboard.audd.io](https://dashboard.audd.io).
+Get your API token at [dashboard.audd.io](https://dashboard.audd.io). The first 300 requests are free.
 
 Recognize from a URL:
 
@@ -216,7 +216,7 @@ let client = reqwest::Client::builder()
     .build().unwrap();
 
 let audd = AudD::builder("your-api-token")
-    .max_attempts(3)        // retry budget per call (default 3; set to 1 to disable)
+    .max_attempts(3)        // attempts per call, the first one included (default 3)
     .backoff_factor(0.5)    // initial backoff seconds, jittered (default 0.5)
     .reqwest_client(client) // shared by standard + enterprise endpoints
     .build()
@@ -225,6 +225,8 @@ let audd = AudD::builder("your-api-token")
 ```
 
 Without an injected client, the timeouts are 30 s connect / 60 s read on standard endpoints and 30 s connect / 1 h read on the enterprise endpoint. An injected client keeps its own timeouts on both endpoints, so leave its overall `timeout` unset (or at least an hour) if you call `recognize_enterprise`. Override per call with `RecognizeOptions { timeout: Some(_), .. }` or `EnterpriseOptions { timeout: Some(_), .. }`.
+
+A call is tried again when no connection could be made. A recognition is also tried again after an HTTP 5xx answer, and each retry sends the audio again: with `max_attempts(1)`, every call is sent once. After a timeout, or when the connection breaks after the audio was sent, a recognition isn't sent again, because the server may already have it.
 
 ## Choosing a TLS backend
 
@@ -240,7 +242,7 @@ Pick exactly one. To opt out of `rustls` and use OpenSSL:
 
 ```toml
 [dependencies]
-audd = { version = "1.5.16", default-features = false, features = ["native-tls"] }
+audd = { version = "1.6.0", default-features = false, features = ["native-tls"] }
 ```
 
 ## Streams
@@ -278,24 +280,22 @@ Inside your callback receiver, parse the POST body into a typed event. The SDK i
 ```rust,no_run
 use audd::{handle_callback, CallbackEvent};
 
-# fn run(body: &[u8]) -> Result<(), audd::AudDError> {
-match handle_callback(body)? {
-    CallbackEvent::Match(m) => {
-        println!("matched: {} — {}",
+// Call this with the POST body, then answer 200 OK in every case.
+fn on_callback(body: &[u8]) {
+    match handle_callback(body) {
+        Ok(CallbackEvent::Match(m)) => println!("matched: {} — {}",
             m.song.artist.as_deref().unwrap_or(""),
-            m.song.title.as_deref().unwrap_or(""));
-        for alt in &m.alternatives {
-            println!("  alt: {} — {}",
-                alt.artist.as_deref().unwrap_or(""),
-                alt.title.as_deref().unwrap_or(""));
-        }
-    }
-    CallbackEvent::Notification(n) => {
-        println!("notification: {}", n.notification_message.as_deref().unwrap_or(""));
+            m.song.title.as_deref().unwrap_or("")),
+        Ok(CallbackEvent::Notification(n)) => println!("notification: {}",
+            n.notification_message.as_deref().unwrap_or("")),
+        Err(e) => eprintln!("not a callback: {e}"),
     }
 }
-# Ok(()) }
 ```
+
+Answer `200 OK` to every POST on the callback path, and log a body you can't read: a callback that gets another status is [put in a queue and sent again](https://docs.audd.io/streams#using-callbacks).
+
+A match is one play of a song. `m.song` is the top match; `m.alternatives` can have other candidates for the same play, sometimes with a different artist or title.
 
 `handle_callback(bytes)` accepts anything `AsRef<[u8]>`. If you already have parsed JSON (queue consumer, replay tool), use `parse_callback(value)` instead.
 

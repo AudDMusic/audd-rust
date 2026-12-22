@@ -712,7 +712,7 @@ impl AudD {
 #[derive(Debug, Default)]
 pub struct RecognizeOptions<'a> {
     /// Metadata services to fetch on a match (`apple_music`, `spotify`,
-    /// `deezer`, `napster`, `musicbrainz`).
+    /// `deezer`, `musicbrainz`).
     pub return_metadata: Option<&'a [String]>,
     /// ISO country code for Apple Music / Spotify market scoping.
     pub market: Option<&'a str>,
@@ -733,8 +733,7 @@ pub struct RecognizeOptions<'a> {
 /// recognized in total.
 #[derive(Debug, Default)]
 pub struct EnterpriseOptions<'a> {
-    /// Metadata services to return (`apple_music`, `deezer`, `napster`,
-    /// `musicbrainz`).
+    /// Metadata services to return (`apple_music`, `deezer`, `musicbrainz`).
     pub return_metadata: Option<&'a [String]>,
     /// Number of 12-second chunks skipped after each run of recognized
     /// chunks.
@@ -874,6 +873,10 @@ pub(crate) fn decode_or_raise(
         ));
     }
     if status == Some("success") {
+        // A deprecated parameter: the normal result, and a `warning` next to it.
+        if is_deprecation(body.get("warning")) {
+            log_deprecation(body.get("warning"));
+        }
         return Ok(body);
     }
     Err(AudDError::Server {
@@ -888,27 +891,31 @@ pub(crate) fn decode_or_raise(
 /// `tracing::warn!` and rewrite the body to look like a normal success
 /// response.
 fn maybe_warn_and_strip(body: &mut Value) {
-    let code_matches = body
-        .get("error")
-        .and_then(|e| e.get("error_code"))
-        .and_then(|c| c.as_i64())
-        .is_some_and(|c| i32::try_from(c).ok() == Some(DEPRECATED_PARAMS_CODE));
     let result_is_usable = body.get("result").is_some_and(|r| !r.is_null());
-    let is_pass_through = code_matches && result_is_usable;
-    if !is_pass_through {
+    if !(is_deprecation(body.get("error")) && result_is_usable) {
         return;
     }
-    let msg = body
-        .get("error")
-        .and_then(|e| e.get("error_message"))
-        .and_then(Value::as_str)
-        .unwrap_or("Deprecated parameter used")
-        .to_string();
-    tracing::warn!(target: "audd", code = DEPRECATED_PARAMS_CODE, "{msg}");
+    log_deprecation(body.get("error"));
     if let Some(obj) = body.as_object_mut() {
         obj.remove("error");
         obj.insert("status".into(), Value::String("success".into()));
     }
+}
+
+/// `true` for an `error` or `warning` object with the deprecation code.
+fn is_deprecation(detail: Option<&Value>) -> bool {
+    detail
+        .and_then(|d| d.get("error_code"))
+        .and_then(Value::as_i64)
+        .is_some_and(|c| c == i64::from(DEPRECATED_PARAMS_CODE))
+}
+
+fn log_deprecation(detail: Option<&Value>) {
+    let msg = detail
+        .and_then(|d| d.get("error_message"))
+        .and_then(Value::as_str)
+        .unwrap_or("Deprecated parameter used");
+    tracing::warn!(target: "audd", code = DEPRECATED_PARAMS_CODE, "{msg}");
 }
 
 #[cfg(test)]
@@ -999,6 +1006,94 @@ mod tests {
         });
         let e = decode_recognize(resp_ok(body)).unwrap_err();
         assert!(e.is_invalid_request());
+    }
+
+    /// Runs `f` and returns the texts of the warnings it logs.
+    fn warnings_from(f: impl FnOnce()) -> Vec<String> {
+        use std::sync::Mutex;
+        use tracing::field::{Field, Visit};
+        use tracing::span::{Attributes, Id, Record};
+        use tracing::{Event, Level, Metadata, Subscriber};
+
+        struct Sink(Arc<Mutex<Vec<String>>>);
+        struct Text(String);
+        impl Visit for Text {
+            fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+                if field.name() == "message" {
+                    self.0 = format!("{value:?}");
+                }
+            }
+        }
+        impl Subscriber for Sink {
+            fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+                *metadata.level() == Level::WARN
+            }
+            fn new_span(&self, _: &Attributes<'_>) -> Id {
+                Id::from_u64(1)
+            }
+            fn record(&self, _: &Id, _: &Record<'_>) {}
+            fn record_follows_from(&self, _: &Id, _: &Id) {}
+            fn event(&self, event: &Event<'_>) {
+                let mut text = Text(String::new());
+                event.record(&mut text);
+                self.0.lock().unwrap().push(text.0);
+            }
+            fn enter(&self, _: &Id) {}
+            fn exit(&self, _: &Id) {}
+        }
+
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        tracing::subscriber::with_default(Sink(Arc::clone(&seen)), f);
+        let seen = seen.lock().unwrap();
+        seen.clone()
+    }
+
+    // The API answers a request with a deprecated parameter with its normal
+    // result, or with none, and a `warning` next to it.
+    #[test]
+    fn warning_51_next_to_a_result_is_logged() {
+        for result in [json!({"timecode": "00:01", "artist": "X"}), Value::Null] {
+            let body = json!({
+                "status": "success",
+                "result": result,
+                "warning": {"error_code": 51, "error_message": "use another one"}
+            });
+            let seen = warnings_from(|| {
+                let r = decode_recognize(resp_ok(body)).unwrap();
+                assert_eq!(r.is_some(), !result.is_null());
+            });
+            assert_eq!(seen, ["use another one"]);
+        }
+    }
+
+    #[test]
+    fn other_warnings_are_not_logged_as_a_deprecation() {
+        for warning in [
+            json!({"error_code": 52, "error_message": "x"}),
+            json!("text"),
+            Value::Null,
+        ] {
+            let body = json!({"status": "success", "result": null, "warning": warning});
+            let seen = warnings_from(|| {
+                assert!(decode_recognize(resp_ok(body)).unwrap().is_none());
+            });
+            assert_eq!(seen, Vec::<String>::new());
+        }
+    }
+
+    // 24 + 9020 / 1000 is 33.019999999999996 in floating point.
+    #[test]
+    #[allow(clippy::float_cmp)]
+    fn enterprise_positions_are_exact_to_the_millisecond() {
+        let body = json!({
+            "status": "success",
+            "result": [
+                {"offset": "00:24", "songs": [{"title": "T", "start_offset": 9020, "end_offset": 9980}]}
+            ]
+        });
+        let v = decode_enterprise(resp_ok(body)).unwrap();
+        assert_eq!(v[0].start_seconds, Some(33.02));
+        assert_eq!(v[0].end_seconds, Some(33.98));
     }
 
     #[test]

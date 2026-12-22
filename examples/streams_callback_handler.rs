@@ -5,14 +5,12 @@
 //! The SDK provides `handle_callback` (raw bytes → typed event) and
 //! `parse_callback` (already-deserialized JSON → typed event). Bring your own
 //! HTTP framework (axum, actix-web, hyper, rocket, ...) and pass the request
-//! body bytes to `handle_callback`.
+//! body bytes to `handle_callback`. Answer 200 OK in every case: a callback that
+//! gets another status is queued and sent again.
 
-#![allow(clippy::result_large_err)] // matches lib.rs — `AudDError` is intentionally rich
+use audd::{handle_callback, CallbackEvent};
 
-use audd::{handle_callback, AudDError, CallbackEvent};
-
-#[tokio::main]
-async fn main() -> Result<(), AudDError> {
+fn main() {
     // In a real webhook, this would be the bytes of the POST body extracted
     // from your framework — e.g. `axum::body::Bytes`, `actix_web::web::Bytes`,
     // `hyper::body::to_bytes(req.into_body()).await?`, etc.
@@ -32,8 +30,8 @@ async fn main() -> Result<(), AudDError> {
         }
     }"#;
 
-    match handle_callback(raw_body)? {
-        CallbackEvent::Match(m) => {
+    match handle_callback(raw_body) {
+        Ok(CallbackEvent::Match(m)) => {
             println!(
                 "[match] radio_id={} {} — {}",
                 m.radio_id.unwrap_or_default(),
@@ -48,7 +46,7 @@ async fn main() -> Result<(), AudDError> {
                 );
             }
         }
-        CallbackEvent::Notification(n) => {
+        Ok(CallbackEvent::Notification(n)) => {
             println!(
                 "[notification] radio_id={} code={} {}",
                 n.radio_id.unwrap_or_default(),
@@ -56,6 +54,6 @@ async fn main() -> Result<(), AudDError> {
                 n.notification_message.as_deref().unwrap_or(""),
             );
         }
+        Err(e) => eprintln!("not a callback: {e}"),
     }
-    Ok(())
 }
