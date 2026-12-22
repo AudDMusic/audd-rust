@@ -146,7 +146,7 @@ pub(crate) fn lenient_from_value<T: serde::de::DeserializeOwned>(v: Value) -> Op
 /// Coerced alternatives for a mismatched scalar wire value, tried in order:
 ///
 /// * string → strictly-parsed number (whole trimmed string, finite; floats
-///   also offer a truncated integer) or a recognized boolean
+///   also offer a truncated integer if it fits) or a recognized boolean
 ///   ("true"/"1"/"yes"/"on" and "false"/"0"/"no"/"off"/"", case-insensitive).
 /// * number → truncated integer (for non-integral floats), `!= 0` bool, and
 ///   its string rendering ("85", "8.5").
@@ -164,9 +164,7 @@ fn coercion_candidates(v: &Value) -> Vec<Value> {
             } else if let Ok(f) = t.parse::<f64>() {
                 if f.is_finite() {
                     out.push(Value::from(f));
-                    // Intentional truncation: "8.5" into an integer field → 8.
-                    #[allow(clippy::cast_possible_truncation)]
-                    out.push(Value::from(f.trunc() as i64));
+                    out.extend(whole_part(f).map(Value::from));
                 }
             }
             if let Some(b) = bool_from_str(t) {
@@ -177,10 +175,8 @@ fn coercion_candidates(v: &Value) -> Vec<Value> {
         Value::Number(n) => {
             let mut out = Vec::new();
             if let Some(f) = n.as_f64() {
-                if n.as_i64().is_none() && n.as_u64().is_none() && f.is_finite() {
-                    // Intentional truncation: 8.5 into an integer field → 8.
-                    #[allow(clippy::cast_possible_truncation)]
-                    out.push(Value::from(f.trunc() as i64));
+                if n.as_i64().is_none() && n.as_u64().is_none() {
+                    out.extend(whole_part(f).map(Value::from));
                 }
                 out.push(Value::Bool(f != 0.0));
             }
@@ -190,6 +186,14 @@ fn coercion_candidates(v: &Value) -> Vec<Value> {
         Value::Bool(b) => vec![Value::from(i64::from(*b)), Value::String(b.to_string())],
         _ => Vec::new(),
     }
+}
+
+/// The whole part of `f` (8.5 → 8), or `None` if it doesn't fit an `i64`.
+fn whole_part(f: f64) -> Option<i64> {
+    // 2^63. The cast alone would turn what is outside this range, or NaN, into some other number.
+    const LIMIT: f64 = 9_223_372_036_854_775_808.0;
+    #[allow(clippy::cast_possible_truncation)]
+    (-LIMIT..LIMIT).contains(&f).then_some(f as i64)
 }
 
 /// Recognized boolean strings; anything else is not coerced into a bool.

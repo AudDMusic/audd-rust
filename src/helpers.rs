@@ -283,6 +283,40 @@ mod tests {
         assert_eq!(n.notification_message.as_deref(), Some("can't connect"));
     }
 
+    // A number that doesn't fit the field's type is `None` and costs nothing else.
+    #[test]
+    fn callback_numbers_that_do_not_fit() {
+        for number in [
+            "1e19",
+            "-1e19",
+            "99999999999999999999",
+            "-99999999999999999999",
+            "9223372036854775808",
+            "\"1e19\"",
+            "\"99999999999999999999\"",
+        ] {
+            let body = r#"{"result":{"radio_id":#,"play_length":#,"results":[{"title":"T","score":#,"audio_id":#}]}}"#;
+            let ev = handle_callback(body.replace('#', number)).unwrap();
+            let m = ev.as_match().unwrap();
+            assert_eq!(
+                (m.radio_id, m.play_length, m.song.score, m.song.audio_id),
+                (None, None, None, None),
+                "{number}"
+            );
+            assert_eq!(m.song.title.as_deref(), Some("T"));
+
+            let body = r#"{"notification":{"radio_id":#,"notification_code":#,"notification_message":"can't connect"},"time":#}"#;
+            let ev = handle_callback(body.replace('#', number)).unwrap();
+            let n = ev.as_notification().unwrap();
+            assert_eq!(
+                (n.radio_id, n.notification_code, n.time),
+                (None, None, None),
+                "{number}"
+            );
+            assert_eq!(n.notification_message.as_deref(), Some("can't connect"));
+        }
+    }
+
     #[test]
     fn callback_time_as_text() {
         let ev = handle_callback(br#"{"notification":{"radio_id":3},"time":"1766358000"}"#);
