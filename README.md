@@ -148,8 +148,9 @@ let matches = audd.recognize_enterprise(
     EnterpriseOptions { limit: Some(10), ..Default::default() },
 ).await?;
 for m in matches {
-    println!("{}: {} — {}",
-        m.timecode.as_deref().unwrap_or(""),
+    // start_seconds: where the song starts in your file
+    println!("{} s: {} — {}",
+        m.start_seconds.unwrap_or(0.0),
         m.artist.as_deref().unwrap_or(""),
         m.title.as_deref().unwrap_or(""));
 }
