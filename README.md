@@ -211,7 +211,7 @@ let audd = AudD::builder("your-api-token")
 
 Without an injected client, the timeouts are 30 s connect / 60 s read on standard endpoints and 30 s connect / 1 h read on the enterprise endpoint. An injected client keeps its own timeouts on both endpoints, so leave its overall `timeout` unset (or at least an hour) if you call `recognize_enterprise`. Override per call with `RecognizeOptions { timeout: Some(_), .. }` or `EnterpriseOptions { timeout: Some(_), .. }`.
 
-A call is tried again when no connection could be made. A recognition is also tried again after an HTTP 5xx answer, and each retry sends the audio again: with `max_attempts(1)`, every call is sent once. After a timeout, or when the connection breaks after the audio was sent, a recognition isn't sent again, because the server may already have it.
+A call is tried again when the connection fails. A recognition is also tried again after an HTTP 5xx answer. A connection can also break after the audio was sent, and a 5xx arrives after the upload, so a retry can send the audio again: with `max_attempts(1)`, every call is sent once. After a timeout, a recognition isn't sent again, because the server may already have the audio.
 
 ## Choosing a TLS backend
 
