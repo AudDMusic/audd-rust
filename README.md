@@ -14,7 +14,7 @@ The API itself is so simple that it can easily be used even without an SDK: [doc
 
 ```toml
 [dependencies]
-audd = "1.6.0"
+audd = "1.5.16"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
 
@@ -227,7 +227,7 @@ Pick exactly one. To opt out of `rustls` and use OpenSSL:
 
 ```toml
 [dependencies]
-audd = { version = "1.6.0", default-features = false, features = ["native-tls"] }
+audd = { version = "1.5.16", default-features = false, features = ["native-tls"] }
 ```
 
 ## Streams
