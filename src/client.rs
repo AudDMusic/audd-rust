@@ -522,7 +522,7 @@ impl AudD {
                 let http = http.clone();
                 async move {
                     let prepared = reopen().await?;
-                    let form = prepared.apply(reqwest::multipart::Form::new());
+                    let form = prepared.apply(reqwest::multipart::Form::new())?;
                     let mut fields: Vec<(&str, String)> = Vec::new();
                     // extra_parameters first; typed fields override on collision.
                     if let Some(extras) = extra_parameters.as_ref() {
@@ -614,7 +614,7 @@ impl AudD {
                 let http = http.clone();
                 async move {
                     let prepared = reopen().await?;
-                    let form = prepared.apply(reqwest::multipart::Form::new());
+                    let form = prepared.apply(reqwest::multipart::Form::new())?;
                     let mut fields: Vec<(&str, String)> = Vec::new();
                     // extra_parameters first; typed fields override on collision.
                     if let Some(ex) = extra_parameters.as_ref() {

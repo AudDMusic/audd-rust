@@ -59,7 +59,7 @@ impl<'a> CustomCatalog<'a> {
                 let audio_id_s = audio_id_s.clone();
                 async move {
                     let prepared = reopen().await?;
-                    let form = prepared.apply(reqwest::multipart::Form::new());
+                    let form = prepared.apply(reqwest::multipart::Form::new())?;
                     http.post_form(&url, &[("audio_id", audio_id_s)], Some(form), None)
                         .await
                 }

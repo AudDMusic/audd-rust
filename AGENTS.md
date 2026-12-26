@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This repository is the official Rust SDK for the AudD music recognition API, published on crates.io as `audd`. It wraps the HTTP API (`https://api.audd.io/`, `https://enterprise.audd.io/`): recognition, enterprise recognition of long files, streams and longpoll, custom catalog uploads. It is async (tokio, reqwest).
+This repository is the official Rust SDK for the AudD music recognition API, published on crates.io as `audd`. It wraps the API (`https://api.audd.io/`, `https://enterprise.audd.io/`): recognition, enterprise recognition of long files, streams and longpoll, custom catalog uploads. It is async (tokio, reqwest).
 
 ## Layout
 

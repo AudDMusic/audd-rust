@@ -38,6 +38,7 @@ tracing = "0.1"
 futures-core = "0.3"
 async-stream = "0.3"
 tokio-util = { version = "0.7", features = ["io"] }
+bytes = "1"
 md5 = "0.7"
 url = "2"
 

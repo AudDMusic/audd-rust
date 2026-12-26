@@ -1,18 +1,24 @@
 //! Source enum + per-attempt re-opener pattern.
 //!
-//! `reqwest::multipart::Form` parts implement `Clone` for byte buffers but NOT
-//! for streams; `reqwest` itself does NOT auto-rewind body streams across
-//! attempts. So `prepare_source` returns a *re-opener* — a closure that yields
-//! a fresh `Form` (or an empty form + URL field) on every retry attempt.
+//! `reqwest` doesn't rewind a body between attempts. So `prepare_source`
+//! returns a *re-opener*: a closure that yields a fresh `Form` (or an empty
+//! form + URL field) on every retry attempt.
 
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Mutex;
 
+use bytes::Bytes;
 use reqwest::multipart::{Form, Part};
-use tokio::io::AsyncRead;
+use reqwest::Body;
+use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio_util::io::ReaderStream;
 
 use crate::errors::AudDError;
+use crate::http::map_reqwest_error;
+
+/// How much of a file is read from the disk at once.
+const UPLOAD_PART_BYTES: usize = 64 * 1024;
 
 /// Audio source for [`AudD::recognize`](crate::AudD::recognize) and friends.
 ///
@@ -21,9 +27,10 @@ use crate::errors::AudDError;
 pub enum Source {
     /// `http://...` / `https://...` URL — sent as a `url` form field.
     Url(String),
-    /// Local filesystem path — opened fresh on every retry attempt.
+    /// Local filesystem path — opened fresh on every retry attempt, and read
+    /// while it's sent, so a long recording doesn't have to fit into memory.
     Path(PathBuf),
-    /// Raw bytes — cloned on every retry attempt.
+    /// Raw bytes — shared by all attempts.
     Bytes(Vec<u8>),
     /// Async reader — buffered into memory on first call (single-attempt safe).
     /// For very large files prefer [`Self::Path`].
@@ -83,37 +90,70 @@ impl From<Vec<u8>> for Source {
 pub(crate) enum Prepared {
     /// URL string to send as a form field.
     Url(String),
-    /// Multipart `file` part with bytes payload.
-    File { filename: String, bytes: Vec<u8> },
+    /// Multipart `file` part with its content in memory.
+    File { filename: String, bytes: Bytes },
+    /// Multipart `file` part that's read from the disk while it's sent.
+    Open {
+        filename: String,
+        file: tokio::fs::File,
+        length: u64,
+    },
 }
 
 impl Prepared {
     /// Apply this prepared body to a [`Form`]. The caller adds `api_token` and
     /// any other fields *before* calling this.
-    pub(crate) fn apply(self, form: Form) -> Form {
-        match self {
-            Self::Url(u) => form.text("url", u),
+    pub(crate) fn apply(self, form: Form) -> Result<Form, AudDError> {
+        let (filename, body, length) = match self {
+            Self::Url(u) => return Ok(form.text("url", u)),
             Self::File { filename, bytes } => {
-                // `mime_str` only fails on a malformed MIME literal, which our
-                // hard-coded value cannot be — fall back to the bare part if
-                // somehow it ever did.
-                let part = match Part::bytes(bytes.clone())
-                    .file_name(filename.clone())
-                    .mime_str("application/octet-stream")
-                {
-                    Ok(p) => p,
-                    Err(_) => Part::bytes(bytes).file_name(filename),
-                };
-                form.part("file", part)
+                let length = bytes.len() as u64;
+                (filename, Body::from(bytes), length)
             }
-        }
+            Self::Open {
+                filename,
+                file,
+                length,
+            } => {
+                // The request says how long it is, so a file that grows in the
+                // meantime is sent as long as it was.
+                let parts = ReaderStream::with_capacity(file.take(length), UPLOAD_PART_BYTES);
+                (filename, Body::wrap_stream(parts), length)
+            }
+        };
+        let part = Part::stream_with_length(body, length)
+            .file_name(filename)
+            .mime_str("application/octet-stream")
+            .map_err(map_reqwest_error)?;
+        Ok(form.part("file", part))
     }
+}
+
+async fn open_file(path: &std::path::Path, filename: String) -> std::io::Result<Prepared> {
+    let file = tokio::fs::File::open(path).await?;
+    let about = file.metadata().await?;
+    if about.is_file() && about.len() > 0 {
+        return Ok(Prepared::Open {
+            filename,
+            file,
+            length: about.len(),
+        });
+    }
+    // The length of a pipe or a device isn't known before it has been read, and
+    // some file systems say that it's 0.
+    let mut file = file;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).await?;
+    Ok(Prepared::File {
+        filename,
+        bytes: Bytes::from(bytes),
+    })
 }
 
 /// State shared between calls to a re-opener for the [`Source::Reader`] variant.
 struct ReaderState {
     /// Buffered bytes after the first read; used on every retry attempt.
-    buffered: Mutex<Option<Vec<u8>>>,
+    buffered: Mutex<Option<Bytes>>,
     /// The reader itself, taken on first read and never re-used.
     reader: Mutex<Option<Pin<Box<dyn AsyncRead + Send + Unpin>>>>,
 }
@@ -158,26 +198,25 @@ pub(crate) fn prepare_source(
                 let p = p.clone();
                 let fname = filename.clone();
                 Box::pin(async move {
-                    let bytes = tokio::fs::read(&p).await.map_err(|e| {
+                    open_file(&p, fname).await.map_err(|e| {
                         AudDError::Source(format!("failed to read {}: {e}", p.display()))
-                    })?;
-                    Ok(Prepared::File {
-                        filename: fname,
-                        bytes,
                     })
                 })
             }))
         }
 
-        Source::Bytes(b) => Ok(Box::new(move || {
-            let bytes = b.clone();
-            Box::pin(async move {
-                Ok(Prepared::File {
-                    filename: "upload.bin".to_string(),
-                    bytes,
+        Source::Bytes(b) => {
+            let bytes = Bytes::from(b);
+            Ok(Box::new(move || {
+                let bytes = bytes.clone();
+                Box::pin(async move {
+                    Ok(Prepared::File {
+                        filename: "upload.bin".to_string(),
+                        bytes,
+                    })
                 })
-            })
-        })),
+            }))
+        }
 
         Source::Reader(r) => {
             let state = std::sync::Arc::new(ReaderState {
@@ -216,6 +255,7 @@ or a Path/URL instead."
                     tokio::io::copy(&mut maybe_reader, &mut buf)
                         .await
                         .map_err(|e| AudDError::Source(format!("failed to read source: {e}")))?;
+                    let buf = Bytes::from(buf);
                     {
                         let mut guard = state
                             .buffered
@@ -278,7 +318,7 @@ mod tests {
         match (p1, p2) {
             (Prepared::File { bytes: a, .. }, Prepared::File { bytes: b, .. }) => {
                 assert_eq!(a, b);
-                assert_eq!(a, b"hello world");
+                assert_eq!(&a[..], b"hello world");
             }
             _ => panic!("expected File"),
         }
@@ -297,10 +337,18 @@ mod tests {
         let tmp = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(tmp.path(), b"abc").unwrap();
         let reopen = prepare_source(Source::Path(tmp.path().to_path_buf())).unwrap();
-        let p = reopen().await.unwrap();
-        match p {
-            Prepared::File { bytes, .. } => assert_eq!(bytes, b"abc"),
-            Prepared::Url(_) => panic!("expected File"),
+        // Each attempt opens the file again.
+        for _ in 0..2 {
+            let Prepared::Open {
+                mut file, length, ..
+            } = reopen().await.unwrap()
+            else {
+                panic!("expected Open");
+            };
+            assert_eq!(length, 3);
+            let mut content = Vec::new();
+            file.read_to_end(&mut content).await.unwrap();
+            assert_eq!(content, b"abc");
         }
     }
 }
