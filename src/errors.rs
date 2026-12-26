@@ -1,5 +1,4 @@
-//! Typed error enum for the AudD SDK. Mirrors the audd-python exception hierarchy
-//! projected into a single Rust enum.
+//! Typed error enum for the AudD SDK.
 
 use std::collections::HashMap;
 use std::fmt;

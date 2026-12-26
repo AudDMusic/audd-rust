@@ -1,5 +1,5 @@
-//! Typed models with `#[serde(flatten)] extras` on every type so unknown server
-//! fields round-trip without an SDK release.
+//! Typed models with `#[serde(flatten)] extras` on every type for the fields
+//! outside the typed surface.
 
 // The Napster items are deprecated for callers; this module still reads and
 // writes them.
@@ -78,8 +78,7 @@ impl std::fmt::Display for StreamingProvider {
 }
 
 /// Iteration order for [`RecognitionResult::streaming_urls`] /
-/// [`EnterpriseMatch::streaming_urls`]. Matches the audd-go and audd-python
-/// reference order.
+/// [`EnterpriseMatch::streaming_urls`].
 const ALL_STREAMING_PROVIDERS: [StreamingProvider; 4] = [
     StreamingProvider::Spotify,
     StreamingProvider::AppleMusic,
@@ -1064,10 +1063,8 @@ pub struct Stream {
 
 /// One candidate song in a stream-recognition match.
 ///
-/// Almost every match has exactly one song; multiple candidates only appear
-/// when the same fingerprint resolves to several near-identical catalog
-/// records (e.g. variant releases). When alternatives are present they may
-/// have a different artist or title from the top song — see
+/// [`StreamCallbackMatch::song`] is the top match. Any others are other
+/// candidates for the same play, and may have a different artist or title: see
 /// [`StreamCallbackMatch::alternatives`].
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct StreamCallbackSong {
@@ -1187,9 +1184,9 @@ pub struct StreamCallbackSong {
 
 /// One recognition event from a stream callback or longpoll envelope.
 ///
-/// Carries the top match in [`Self::song`]; rare extra candidates live in
-/// [`Self::alternatives`]. Alternatives may have a different artist or title
-/// from the top song — variant catalog releases or near-duplicates.
+/// Carries the top match in [`Self::song`]; other candidates for the same play
+/// are in [`Self::alternatives`], and may have a different artist or title from
+/// the top song.
 ///
 /// Deserializes from the wire shape `{"radio_id": ..., "timestamp": ...,
 /// "play_length": ..., "results": [<song>, <alt>, <alt>, ...]}`. The first
@@ -1206,10 +1203,8 @@ pub struct StreamCallbackMatch {
     pub play_length: Option<i64>,
     /// Top match. Always present.
     pub song: StreamCallbackSong,
-    /// Additional candidate matches, when the fingerprint resolves to
-    /// multiple near-identical catalog records. Entries here may have a
-    /// different artist or title from the top [`Self::song`] — variant
-    /// releases or near-duplicates.
+    /// Other candidates for the same play. Entries here may have a different
+    /// artist or title from the top [`Self::song`].
     pub alternatives: Vec<StreamCallbackSong>,
     /// Forward-compat: any unknown keys on the recognition object the server
     /// returned. `radio_id` / `timestamp` / `play_length` / `results` are

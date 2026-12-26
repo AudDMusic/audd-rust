@@ -81,7 +81,7 @@ pub(crate) const TOKEN_ENV_VAR: &str = "AUDD_API_TOKEN";
 /// Resolve an api_token from `(explicit arg or "")` → `AUDD_API_TOKEN` → error.
 ///
 /// Used by [`AudDBuilder::build`] and [`AudD::from_env`]. Empty strings count
-/// as "not supplied" — same shape as the audd-go and audd-python SDKs.
+/// as "not supplied".
 fn resolve_token(explicit: &str) -> Result<String, AudDError> {
     if !explicit.is_empty() {
         return Ok(explicit.to_string());
@@ -718,9 +718,8 @@ pub struct RecognizeOptions<'a> {
     pub market: Option<&'a str>,
     /// Per-call timeout override.
     pub timeout: Option<Duration>,
-    /// Additional form fields the typed options don't cover —
-    /// undocumented parameters, beta features. Typed fields win on
-    /// collision.
+    /// Additional form fields the typed options don't cover. Typed
+    /// fields win on collision.
     pub extra_parameters: Option<&'a HashMap<String, String>>,
 }
 
@@ -755,9 +754,8 @@ pub struct EnterpriseOptions<'a> {
     pub accurate_offsets: Option<bool>,
     /// Per-call timeout override.
     pub timeout: Option<Duration>,
-    /// Additional form fields the typed options don't cover —
-    /// undocumented parameters, beta features. Typed fields win on
-    /// collision.
+    /// Additional form fields the typed options don't cover. Typed
+    /// fields win on collision.
     pub extra_parameters: Option<&'a HashMap<String, String>>,
 }
 
@@ -834,7 +832,7 @@ fn decode_enterprise(resp: HttpResponse) -> Result<Vec<EnterpriseMatch>, AudDErr
 }
 
 /// Inspect a response and either return its body or raise the appropriate
-/// typed error. Implements the audd-python `_decode_or_raise` semantics.
+/// typed error.
 pub(crate) fn decode_or_raise(
     resp: HttpResponse,
     custom_catalog_context: bool,
