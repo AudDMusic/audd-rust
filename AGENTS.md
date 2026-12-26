@@ -55,7 +55,7 @@ AUDD_OPENAPI_FIXTURES=../audd-openapi/fixtures cargo test --test contract -- --n
 
 ```toml
 [dependencies]
-audd = "1.5.16"
+audd = "1.6.0"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
 
