@@ -259,6 +259,55 @@ loop {
 
 ```rust,no_run
 # use audd::AudD;
+use audd::StreamPlaysOptions;
+use chrono::{TimeDelta, TimeZone, Utc}; // cargo add chrono
+
+# async fn run(audd: AudD) -> Result<(), audd::AudDError> {
+let start = Utc.with_ymd_and_hms(2026, 12, 20, 0, 0, 0).unwrap();
+let end = start + TimeDelta::days(7);
+
+let options = StreamPlaysOptions::default()
+    .radio_ids([42])
+    .from_time(start.timestamp()) // in seconds since 1970
+    .to_time(end.timestamp());
+let mut plays = audd.streams().plays(options)?;
+while let Some(play) = plays.next().await {
+    let play = play?;
+    println!("{} {} — {}",
+        play.timestamp.as_deref().unwrap_or(""),
+        play.song.artist.as_deref().unwrap_or(""),
+        play.song.title.as_deref().unwrap_or(""));
+}
+# Ok(()) }
+```
+
+```rust,no_run
+# use audd::AudD;
+# type Time = chrono::DateTime<chrono::Utc>;
+use audd::StreamReportOptions;
+
+# async fn run(audd: AudD, start: Time, end: Time) -> Result<(), audd::AudDError> {
+let options = StreamReportOptions::new(start.timestamp(), end.timestamp()).group_by("song");
+for row in audd.streams().report(options).await? {
+    println!("{} {} — {}", row.plays, row.artist, row.title);
+}
+# Ok(()) }
+```
+
+```rust,no_run
+# use audd::AudD;
+# type Time = chrono::DateTime<chrono::Utc>;
+use audd::{StreamReportFormat, StreamReportOptions};
+
+# async fn run(audd: AudD, start: Time, end: Time) -> Result<(), Box<dyn std::error::Error>> {
+let options = StreamReportOptions::new(start.timestamp(), end.timestamp());
+let file = audd.streams().report_file(options, StreamReportFormat::Xlsx).await?;
+std::fs::write(&file.filename, &file.content)?;
+# Ok(()) }
+```
+
+```rust,no_run
+# use audd::AudD;
 # async fn run(audd: AudD) -> Result<(), audd::AudDError> {
 audd.custom_catalog().add(42, "https://my.song.mp3").await?;
 # Ok(()) }

@@ -14,7 +14,7 @@ The API itself is so simple that it can easily be used even without an SDK: [doc
 
 ```toml
 [dependencies]
-audd = "1.5.16"
+audd = "1.6.0"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
 
@@ -128,7 +128,7 @@ if let Some(sp) = r.spotify.as_ref() {
 
 Valid `return_metadata` values: `apple_music`, `spotify`, `deezer`, `musicbrainz`. The corresponding fields (`r.apple_music`, `r.spotify`, `r.deezer`, `r.musicbrainz`) are `None` when not requested.
 
-For additional form fields the typed options don't cover — every options struct (`RecognizeOptions`, `EnterpriseOptions`) carries an `extra_parameters: Option<&HashMap<String, String>>` field. Typed fields win on collision.
+For additional form fields the typed options don't cover — every options struct (`RecognizeOptions`, `EnterpriseOptions`) carries an `extra_parameters: Option<&HashMap<String, String>>` field. `StreamPlaysOptions` and `StreamReportOptions` have a method with the same name. Typed fields win on collision.
 
 For long files (hours, days), use `recognize_enterprise` — it returns every match across every chunk:
 
@@ -209,9 +209,9 @@ let audd = AudD::builder("your-api-token")
     .unwrap();
 ```
 
-Without an injected client, the timeouts are 30 s connect / 60 s read on standard endpoints and 30 s connect / 1 h read on the enterprise endpoint. An injected client keeps its own timeouts on both endpoints, so leave its overall `timeout` unset (or at least an hour) if you call `recognize_enterprise`. Override per call with `RecognizeOptions { timeout: Some(_), .. }` or `EnterpriseOptions { timeout: Some(_), .. }`.
+Without an injected client, the timeouts are 30 s connect / 60 s read on standard endpoints and 30 s connect / 1 h read on the enterprise endpoint. An injected client keeps its own timeouts on both endpoints, so leave its overall `timeout` unset (or at least an hour) if you call `recognize_enterprise`. Override per call with `RecognizeOptions { timeout: Some(_), .. }` or `EnterpriseOptions { timeout: Some(_), .. }`. A request for [past plays](#past-plays-and-airplay-reports) can take up to 90 s, and one for an airplay report up to 150 s, also with an injected client.
 
-A call is tried again when the connection fails. A recognition is also tried again after an HTTP 5xx answer. A connection can also break after the audio was sent, and a 5xx arrives after the upload, so a retry can send the audio again: with `max_attempts(1)`, every call is sent once. After a timeout, a recognition isn't sent again, because the server may already have the audio.
+A call is tried again when no connection could be made. A recognition is also tried again after an HTTP 5xx answer, and each retry sends the audio again: with `max_attempts(1)`, every call is sent once. After a timeout, or when the connection breaks after the audio was sent, a recognition isn't sent again, because the server may already have it.
 
 ## Choosing a TLS backend
 
@@ -227,12 +227,12 @@ Pick exactly one. To opt out of `rustls` and use OpenSSL:
 
 ```toml
 [dependencies]
-audd = { version = "1.5.16", default-features = false, features = ["native-tls"] }
+audd = { version = "1.6.0", default-features = false, features = ["native-tls"] }
 ```
 
 ## Streams
 
-Stream recognition turns AudD into a continuous monitor for an audio stream (internet radio, Twitch, YouTube live, raw HLS/Icecast) and notifies you for every recognized song. Set up streams once, then either receive matches via a callback URL or poll for them.
+Stream recognition turns AudD into a continuous monitor for an audio stream (internet radio, Twitch, YouTube live, raw HLS/Icecast) and notifies you for every recognized song. Set up streams once, then receive matches via a callback URL, poll for them, or [read the plays later](#past-plays-and-airplay-reports).
 
 ```rust
 let streams = audd.streams();
@@ -335,6 +335,58 @@ loop {
 ```
 
 `audd::derive_longpoll_category(token, radio_id)` is also available as a free function for computing categories on a server and shipping them to a frontend that runs `LongpollConsumer`.
+
+### Past plays and airplay reports
+
+AudD stores the plays of your streams for 13 months, so you can also read them later, without a server of your own. `plays` goes through all the plays in a time range:
+
+```rust
+use audd::StreamPlaysOptions;
+use chrono::{TimeDelta, TimeZone, Utc}; // cargo add chrono
+
+let start = Utc.with_ymd_and_hms(2026, 12, 20, 0, 0, 0).unwrap();
+let end = start + TimeDelta::days(7);
+
+let options = StreamPlaysOptions::default()
+    .radio_ids([42])
+    .from_time(start.timestamp()) // in seconds since 1970
+    .to_time(end.timestamp());
+let mut plays = audd.streams().plays(options)?;
+while let Some(play) = plays.next().await {
+    let play = play?;
+    println!("{} {} — {}",
+        play.timestamp.as_deref().unwrap_or(""),
+        play.song.artist.as_deref().unwrap_or(""),
+        play.song.title.as_deref().unwrap_or(""));
+}
+```
+
+A play has everything that a match from a callback has, and also a `play_id` and a `start_time`. To pass it to your code for matches, convert it with `play.into()`. Leave out `radio_ids` to get the plays of all your streams, or pass several IDs. Without times, you get the last 24 hours. `plays_page` returns a single page with a `next_cursor`, for example for a web page with a "Next" button.
+
+`report` counts the plays of each song:
+
+```rust
+use audd::StreamReportOptions;
+
+let options = StreamReportOptions::new(start.timestamp(), end.timestamp()).group_by("song");
+for row in audd.streams().report(options).await? {
+    println!("{} {} — {}", row.plays, row.artist, row.title);
+}
+```
+
+Without `group_by`, there's a row for each stream, song and day. The days are in UTC, or in the time zone that you set as `timezone`, for example `Europe/Berlin`. If you set one, let the report begin and end at midnight there, too: otherwise, the first and the last day aren't complete.
+
+`report_file` gets the report as a CSV or Excel file:
+
+```rust
+use audd::{StreamReportFormat, StreamReportOptions};
+
+let options = StreamReportOptions::new(start.timestamp(), end.timestamp());
+let file = audd.streams().report_file(options, StreamReportFormat::Xlsx).await?;
+std::fs::write(&file.filename, &file.content)?;
+```
+
+A report can cover up to 92 days, and `plays` any number of days. The first stored plays are from December 19, 2026, and plays are stored only while your account has a callback URL (`https://audd.tech/empty/` is enough). What `plays` returns is also a `futures_core::Stream`, so the methods of `futures_util::TryStreamExt` work with it. The [docs](https://docs.audd.io/streams#past-plays-and-airplay-reports) have all the fields.
 
 ## Custom catalog (advanced)
 
