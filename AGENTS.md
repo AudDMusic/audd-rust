@@ -8,10 +8,11 @@ This repository is the official Rust SDK for the AudD music recognition API, pub
 - `src/client.rs`: `AudD` (`new`, `from_env`, `builder`), `RecognizeOptions`, `EnterpriseOptions`
 - `src/models.rs`: response types and the lenient deserializers (`lenient_opt`, `lenient_vec`, ...)
 - `src/errors.rs`: `AudDError` and its `is_*` predicates
-- `src/streams.rs`, `longpoll.rs`, `custom_catalog.rs`, `advanced.rs`: streams, longpoll, custom catalog, the `advanced` namespace
+- `src/streams.rs`, `plays.rs`, `longpoll.rs`, `custom_catalog.rs`, `advanced.rs`: streams, their past plays and airplay reports, longpoll, custom catalog, the `advanced` namespace
 - `src/http.rs`, `retry.rs`, `source.rs`: transport, retries, source detection
 - unit tests sit in `#[cfg(test)]` modules inside `src/`
 - `tests/integration_wiremock.rs`: client tests against a local wiremock server; `tests/fixtures/`: their fixtures
+- `tests/plays.rs`: past plays and airplay reports, against the same kind of server
 - `tests/contract.rs`: response parsing checked against fixtures from AudDMusic/audd-openapi
 - `examples/`: runnable programs, each declared in `Cargo.toml`
 - Features: `rustls-tls` (default), `native-tls`, `vendored-openssl`

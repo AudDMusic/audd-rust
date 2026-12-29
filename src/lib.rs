@@ -51,6 +51,7 @@ pub mod helpers;
 mod http;
 pub mod longpoll;
 pub mod models;
+pub mod plays;
 pub mod retry;
 pub mod source;
 pub mod streams;
@@ -70,7 +71,11 @@ pub use models::NapsterMetadata;
 pub use models::{
     AppleMusicMetadata, CallbackEvent, DeezerMetadata, EnterpriseChunkResult, EnterpriseMatch,
     LyricsResult, MusicBrainzEntry, RecognitionMatch, RecognitionResult, SpotifyMetadata, Stream,
-    StreamCallbackMatch, StreamCallbackNotification, StreamCallbackSong, StreamingProvider,
+    StreamCallbackMatch, StreamCallbackNotification, StreamCallbackSong, StreamPlay,
+    StreamPlaysPage, StreamReportFile, StreamReportRow, StreamingProvider,
+};
+pub use plays::{
+    StreamPlays, StreamPlaysOptions, StreamPlaysOrder, StreamReportFormat, StreamReportOptions,
 };
 pub use retry::{RetryClass, RetryPolicy};
 pub use source::Source;

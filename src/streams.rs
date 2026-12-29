@@ -73,7 +73,7 @@ const LONGPOLL_IDLE_WAIT_MAX: Duration = Duration::from_secs(30);
 
 /// Boxed stream alias kept inline (avoid pulling `futures_util::stream::BoxStream`
 /// just for the type name).
-type BoxStream<T> = Pin<Box<dyn Stream<Item = T> + Send>>;
+pub(crate) type BoxStream<T> = Pin<Box<dyn Stream<Item = T> + Send>>;
 
 /// Longpoll subscription configuration. Construct via [`Streams::longpoll`] and
 /// chain builder-style overrides.
@@ -211,7 +211,7 @@ impl Drop for LongpollPoll {
 
 /// Streams namespace. Reach via [`crate::AudD::streams`].
 pub struct Streams<'a> {
-    inner: &'a AudDInner,
+    pub(crate) inner: &'a AudDInner,
 }
 
 impl<'a> Streams<'a> {

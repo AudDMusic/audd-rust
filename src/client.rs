@@ -308,8 +308,9 @@ impl AudDBuilder {
     /// mTLS, custom CA bundles, observability sidecars, etc.
     ///
     /// When you supply your own client we don't override its timeouts; configure
-    /// timeouts via `reqwest::ClientBuilder` before passing it in. The standard
-    /// and enterprise endpoints will share the client.
+    /// timeouts via `reqwest::ClientBuilder` before passing it in. Only longpoll,
+    /// past plays and airplay reports have a timeout of their own, as long as the
+    /// server needs. The standard and enterprise endpoints will share the client.
     #[must_use]
     pub fn reqwest_client(mut self, client: reqwest::Client) -> Self {
         self.reqwest_client = Some(client);

@@ -8,8 +8,9 @@ use crate::http::HttpResponse;
 
 /// Determines which conditions are retryable for a given endpoint.
 ///
-/// * `Read` — idempotent reads (`streams.list`, `streams.get_callback_url`):
-///   retry on 408/429/5xx + any connection error.
+/// * `Read` — idempotent reads (`streams.list`, `streams.get_callback_url`,
+///   `streams.plays`, `streams.report`, etc.): retry on 408/429/5xx + any
+///   connection error.
 /// * `Recognition` — `recognize`, `recognize_enterprise`, `advanced.find_lyrics`,
 ///   `advanced.raw_request`: retry on pre-upload connection failures + 5xx.
 ///   Do NOT retry on read-timeout-after-upload (cost protection).
@@ -130,20 +131,21 @@ fn backoff_delay(attempt: u32, policy: &RetryPolicy) -> Duration {
 ///
 /// `fut_factory` should produce a fresh future on each attempt — the caller
 /// composes it with the source re-opener.
-pub(crate) async fn retry_async<F, Fut>(
+pub(crate) async fn retry_async<F, Fut, R>(
     mut fut_factory: F,
     policy: RetryPolicy,
-) -> Result<HttpResponse, AudDError>
+) -> Result<R, AudDError>
 where
     F: FnMut() -> Fut + Send,
-    Fut: Future<Output = Result<HttpResponse, AudDError>> + Send,
+    Fut: Future<Output = Result<R, AudDError>> + Send,
+    R: AsRef<HttpResponse>,
 {
     let mut last_err: Option<AudDError> = None;
-    let mut last_resp: Option<HttpResponse> = None;
+    let mut last_resp: Option<R> = None;
     for attempt in 0..policy.max_attempts {
         match fut_factory().await {
             Ok(resp) => {
-                if !should_retry_response(resp.http_status, policy.retry_class) {
+                if !should_retry_response(resp.as_ref().http_status, policy.retry_class) {
                     return Ok(resp);
                 }
                 let last_attempt = attempt + 1 >= policy.max_attempts;

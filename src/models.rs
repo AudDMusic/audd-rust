@@ -132,6 +132,14 @@ where
     Ok(lenient_list(v))
 }
 
+/// Like [`lenient_opt`] for the cursor of the next page: an empty one means that there's none.
+fn lenient_cursor<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(lenient_opt(deserializer)?.filter(|cursor: &String| !cursor.is_empty()))
+}
+
 /// Decode `v` into `T`, coercing convertible mismatched scalars.
 pub(crate) fn lenient_from_value<T: serde::de::DeserializeOwned>(v: Value) -> Option<T> {
     match serde_json::from_value::<T>(v.clone()) {
@@ -1215,6 +1223,124 @@ pub struct StreamCallbackMatch {
     pub raw_response: Value,
 }
 
+/// A past play of a song on one of your streams: everything that a callback's match has, and an
+/// ID and a start time.
+///
+/// Code for a [`StreamCallbackMatch`] also works with a play: `on_match(&play.into())`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct StreamPlay {
+    /// The play's ID. It's always the same for the same play, so you can use it as a key.
+    pub play_id: Option<String>,
+    /// When the play started, in seconds since 1970.
+    pub start_time: Option<i64>,
+    /// The stream that played the song.
+    pub radio_id: Option<i64>,
+    /// When the play started, as `YYYY-MM-DD HH:MM:SS` in UTC.
+    pub timestamp: Option<String>,
+    /// How long the play was, in seconds. `None` for streams that have their callbacks at the
+    /// start of a song (`callbacks=before`).
+    pub play_length: Option<i64>,
+    /// The song. Always there, but empty if the API returned none.
+    pub song: StreamCallbackSong,
+    /// Other candidates for the same play, sometimes with a different artist or title.
+    pub alternatives: Vec<StreamCallbackSong>,
+    /// Any other fields that the API returned for the play.
+    pub extras: HashMap<String, Value>,
+    /// The play as the API returned it.
+    pub raw_response: Value,
+}
+
+/// One page of plays, from [`Streams::plays_page`](crate::Streams::plays_page).
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct StreamPlaysPage {
+    /// The plays.
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub plays: Vec<StreamPlay>,
+    /// The cursor for the next page. `None` on the last page.
+    #[serde(
+        default,
+        deserialize_with = "lenient_cursor",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub next_cursor: Option<String>,
+    /// Any other fields that the API returned with the plays.
+    #[serde(flatten)]
+    pub extras: HashMap<String, Value>,
+}
+
+/// One row of an airplay report, from [`Streams::report`](crate::Streams::report).
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct StreamReportRow {
+    /// The stream. `None` if the rows aren't grouped by `stream`.
+    #[serde(
+        default,
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub radio_id: Option<i64>,
+    /// The day, as `YYYY-MM-DD`. `None` if the rows aren't grouped by `day`.
+    #[serde(
+        default,
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub date: Option<String>,
+    /// Artist. This and the other texts are empty if there's no value.
+    #[serde(default, deserialize_with = "lenient_or_default")]
+    pub artist: String,
+    /// Title.
+    #[serde(default, deserialize_with = "lenient_or_default")]
+    pub title: String,
+    /// Album.
+    #[serde(default, deserialize_with = "lenient_or_default")]
+    pub album: String,
+    /// Record label.
+    #[serde(default, deserialize_with = "lenient_or_default")]
+    pub label: String,
+    /// ISRC.
+    #[serde(default, deserialize_with = "lenient_or_default")]
+    pub isrc: String,
+    /// UPC.
+    #[serde(default, deserialize_with = "lenient_or_default")]
+    pub upc: String,
+    /// `audio_id` of a song from your custom catalog; `None` for other songs.
+    #[serde(
+        default,
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub audio_id: Option<i64>,
+    /// How many times the song was played.
+    #[serde(default, deserialize_with = "lenient_or_default")]
+    pub plays: i64,
+    /// How long these plays were together, in seconds. Streams that have their callbacks at the
+    /// start of a song (`callbacks=before`) add nothing to it.
+    #[serde(default, deserialize_with = "lenient_or_default")]
+    pub play_length: i64,
+    /// Any other fields that the API returned for the row.
+    #[serde(flatten)]
+    pub extras: HashMap<String, Value>,
+}
+
+/// An airplay report as a CSV or Excel file, from
+/// [`Streams::report_file`](crate::Streams::report_file).
+#[derive(Clone, PartialEq, Eq)]
+pub struct StreamReportFile {
+    /// A name for the file, such as `audd-airplay-20261201-20261231.csv`. It has no folder in it.
+    pub filename: String,
+    /// The bytes of the file.
+    pub content: Vec<u8>,
+}
+
+impl std::fmt::Debug for StreamReportFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StreamReportFile")
+            .field("filename", &self.filename)
+            .field("content", &format_args!("{} bytes", self.content.len()))
+            .finish()
+    }
+}
+
 /// `notification` payload of a stream-management callback.
 ///
 /// The outer envelope's `time` field (sibling of `notification`) is hoisted
@@ -1351,6 +1477,81 @@ impl Serialize for StreamCallbackMatch {
         for a in &self.alternatives {
             results.push(a);
         }
+        map.serialize_entry("results", &results)?;
+        for (k, v) in &self.extras {
+            map.serialize_entry(k, v)?;
+        }
+        map.end()
+    }
+}
+
+// ------ StreamPlay ------
+
+impl From<StreamPlay> for StreamCallbackMatch {
+    fn from(play: StreamPlay) -> Self {
+        Self {
+            radio_id: play.radio_id,
+            timestamp: play.timestamp,
+            play_length: play.play_length,
+            song: play.song,
+            alternatives: play.alternatives,
+            extras: play.extras,
+            raw_response: play.raw_response,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for StreamPlay {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let mut map: serde_json::Map<String, Value> = Deserialize::deserialize(deserializer)?;
+        let raw_response = Value::Object(map.clone());
+        let play_id = map.remove("play_id").and_then(lenient_from_value);
+        let start_time = map.remove("start_time").and_then(lenient_from_value);
+        // The rest is what a callback has.
+        let rest: StreamCallbackMatch =
+            serde_json::from_value(Value::Object(map)).map_err(serde::de::Error::custom)?;
+        Ok(Self {
+            play_id,
+            start_time,
+            radio_id: rest.radio_id,
+            timestamp: rest.timestamp,
+            play_length: rest.play_length,
+            song: rest.song,
+            alternatives: rest.alternatives,
+            extras: rest.extras,
+            raw_response,
+        })
+    }
+}
+
+impl Serialize for StreamPlay {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(None)?;
+        if let Some(id) = &self.play_id {
+            map.serialize_entry("play_id", id)?;
+        }
+        if let Some(t) = &self.start_time {
+            map.serialize_entry("start_time", t)?;
+        }
+        if let Some(r) = &self.radio_id {
+            map.serialize_entry("radio_id", r)?;
+        }
+        if let Some(t) = &self.timestamp {
+            map.serialize_entry("timestamp", t)?;
+        }
+        if let Some(p) = &self.play_length {
+            map.serialize_entry("play_length", p)?;
+        }
+        let results: Vec<&StreamCallbackSong> = std::iter::once(&self.song)
+            .chain(&self.alternatives)
+            .collect();
         map.serialize_entry("results", &results)?;
         for (k, v) in &self.extras {
             map.serialize_entry(k, v)?;

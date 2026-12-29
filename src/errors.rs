@@ -20,11 +20,11 @@ pub enum ErrorKind {
     Subscription,
     /// Code 904 raised from `custom_catalog.*` specifically — overridden message.
     CustomCatalogAccess,
-    /// Codes 50, 51, 600/601/602, 700/701/702, 906 — caller's input was bad.
+    /// Codes 50, 51, 600/601/602, 612, 700/701/702, 906 — caller's input was bad.
     InvalidRequest,
     /// Codes 300, 400, 500 — caller's audio file is the problem.
     InvalidAudio,
-    /// Code 611 (and HTTP 429) — rate limit hit.
+    /// Codes 611, 613 (and HTTP 429) — rate limit hit.
     RateLimit,
     /// Code 610 — stream-slot subscription limit exhausted.
     StreamLimit,
@@ -46,10 +46,10 @@ impl ErrorKind {
             900 | 901 | 903 => Self::Authentication,
             902 => Self::Quota,
             904 | 905 => Self::Subscription,
-            50 | 51 | 600 | 601 | 602 | 700 | 701 | 702 | 906 => Self::InvalidRequest,
+            50 | 51 | 600 | 601 | 602 | 612 | 700 | 701 | 702 | 906 => Self::InvalidRequest,
             300 | 400 | 500 => Self::InvalidAudio,
             610 => Self::StreamLimit,
-            611 => Self::RateLimit,
+            611 | 613 => Self::RateLimit,
             907 => Self::NotReleased,
             19 | 31337 => Self::Blocked,
             20 => Self::NeedsUpdate,
@@ -444,6 +444,8 @@ mod tests {
         assert_eq!(ErrorKind::from_code(400), ErrorKind::InvalidAudio);
         assert_eq!(ErrorKind::from_code(610), ErrorKind::StreamLimit);
         assert_eq!(ErrorKind::from_code(611), ErrorKind::RateLimit);
+        assert_eq!(ErrorKind::from_code(612), ErrorKind::InvalidRequest);
+        assert_eq!(ErrorKind::from_code(613), ErrorKind::RateLimit);
         assert_eq!(ErrorKind::from_code(907), ErrorKind::NotReleased);
         assert_eq!(ErrorKind::from_code(19), ErrorKind::Blocked);
         assert_eq!(ErrorKind::from_code(31337), ErrorKind::Blocked);

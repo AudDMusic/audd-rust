@@ -27,6 +27,29 @@ pub(crate) struct HttpResponse {
     pub(crate) raw_text: String,
 }
 
+impl AsRef<HttpResponse> for HttpResponse {
+    fn as_ref(&self) -> &HttpResponse {
+        self
+    }
+}
+
+/// One response to a request for a file.
+#[derive(Debug)]
+pub(crate) struct FileResponse {
+    /// The bytes. `None` for an error, any other JSON, or a web page: `head` has the text then.
+    pub(crate) file: Option<Vec<u8>>,
+    pub(crate) head: HttpResponse,
+    /// `Content-Type` without parameters, such as `text/csv`.
+    pub(crate) content_type: String,
+    pub(crate) content_disposition: String,
+}
+
+impl AsRef<HttpResponse> for FileResponse {
+    fn as_ref(&self) -> &HttpResponse {
+        &self.head
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct HttpClient {
     inner: Client,
@@ -106,6 +129,51 @@ impl HttpClient {
         attached: Option<Form>,
         per_call_timeout: Option<Duration>,
     ) -> Result<HttpResponse, AudDError> {
+        let resp = self
+            .send_form(url, fields, attached, per_call_timeout)
+            .await?;
+        wrap(resp).await
+    }
+
+    /// Like [`Self::post_form`], for a response that should be a file.
+    pub(crate) async fn post_form_for_file(
+        &self,
+        url: &str,
+        fields: &[(&str, String)],
+        per_call_timeout: Duration,
+    ) -> Result<FileResponse, AudDError> {
+        let resp = self
+            .send_form(url, fields, None, Some(per_call_timeout))
+            .await?;
+        let content_type = header(&resp, "content-type").unwrap_or_default();
+        let content_type = content_type.split(';').next().unwrap_or_default();
+        let content_type = content_type.trim().to_lowercase();
+        let content_disposition = header(&resp, "content-disposition").unwrap_or_default();
+        let content_disposition = content_disposition.to_string();
+        let is_file = resp.status().is_success()
+            && !matches!(content_type.as_str(), "" | "application/json" | "text/html");
+        let (head, file) = if is_file {
+            let head = head_of(&resp);
+            let bytes = resp.bytes().await.map_err(map_reqwest_error)?;
+            (head, Some(bytes.into()))
+        } else {
+            (wrap(resp).await?, None)
+        };
+        Ok(FileResponse {
+            file,
+            head,
+            content_type,
+            content_disposition,
+        })
+    }
+
+    async fn send_form(
+        &self,
+        url: &str,
+        fields: &[(&str, String)],
+        attached: Option<Form>,
+        per_call_timeout: Option<Duration>,
+    ) -> Result<reqwest::Response, AudDError> {
         let mut form = attached.unwrap_or_else(Form::new);
         form = form.text("api_token", self.token_snapshot());
         for (k, v) in fields {
@@ -115,8 +183,7 @@ impl HttpClient {
         if let Some(t) = per_call_timeout {
             req = req.timeout(t);
         }
-        let resp = req.send().await.map_err(map_reqwest_error)?;
-        wrap(resp).await
+        req.send().await.map_err(map_reqwest_error)
     }
 
     /// Send a GET without the api_token. The only GET endpoint, `/longpoll/`,
@@ -138,13 +205,22 @@ impl HttpClient {
     }
 }
 
+fn header<'a>(resp: &'a reqwest::Response, name: &str) -> Option<&'a str> {
+    resp.headers().get(name)?.to_str().ok()
+}
+
+/// What's known about a response before its body is read.
+fn head_of(resp: &reqwest::Response) -> HttpResponse {
+    HttpResponse {
+        json_body: None,
+        http_status: resp.status().as_u16(),
+        request_id: header(resp, "x-request-id").map(str::to_string),
+        raw_text: String::new(),
+    }
+}
+
 async fn wrap(resp: reqwest::Response) -> Result<HttpResponse, AudDError> {
-    let http_status = resp.status().as_u16();
-    let request_id = resp
-        .headers()
-        .get("x-request-id")
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_string);
+    let head = head_of(&resp);
     let raw_text = resp.text().await.map_err(map_reqwest_error)?;
     let json_body: Option<Value> = if raw_text.is_empty() {
         None
@@ -153,9 +229,8 @@ async fn wrap(resp: reqwest::Response) -> Result<HttpResponse, AudDError> {
     };
     Ok(HttpResponse {
         json_body,
-        http_status,
-        request_id,
         raw_text,
+        ..head
     })
 }
 
