@@ -1,7 +1,6 @@
 //! Past plays of your streams, and airplay reports.
 
 use std::collections::{BTreeMap, HashMap};
-use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -9,11 +8,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use futures_core::Stream;
 use serde_json::Value;
 
-use crate::client::{decode_or_raise, AudDInner};
+use crate::client::{decode_or_raise, request, AudDInner};
 use crate::errors::{AudDError, ErrorKind};
-use crate::http::{FileResponse, HttpResponse};
+use crate::http::FileResponse;
 use crate::models::{lenient_list, StreamPlay, StreamPlaysPage, StreamReportFile, StreamReportRow};
-use crate::retry::retry_async;
 use crate::streams::{BoxStream, Streams};
 
 /// The API gives up after 1 minute for plays and after 2 minutes for a report.
@@ -23,7 +21,7 @@ const REPORT_TIMEOUT: Duration = Duration::from_secs(150);
 
 const DAY: i64 = 86_400;
 
-/// One request can ask for at most 92 days, so `plays` splits a longer range
+/// One request can ask for at most 93 days, so `plays` splits a longer range
 /// into parts of 90 days. The last part is always longer than a day: a request
 /// for the last 5 seconds would fail if the clock here is a bit fast, because
 /// they would be in the API's future.
@@ -147,7 +145,7 @@ pub struct StreamReportOptions {
 
 impl StreamReportOptions {
     /// Plays that started at `from_time` or later, and before `to_time`. Both
-    /// are in seconds since 1970, and at most 92 days apart.
+    /// are in seconds since 1970, and at most 93 days apart.
     #[must_use]
     pub fn new(from_time: i64, to_time: i64) -> Self {
         Self {
@@ -275,7 +273,7 @@ impl Streams<'_> {
     /// ```
     ///
     /// The plays are requested page by page while you read. The range can be
-    /// longer than the 92 days that one request can ask for.
+    /// longer than the 93 days that one request can ask for.
     ///
     /// # Errors
     ///
@@ -330,7 +328,7 @@ Leave out to_time for a range until now"
     /// # Errors
     ///
     /// Returns [`AudDError`] for options that can't be right, such as more than
-    /// 92 days, and for transport/server failures.
+    /// 93 days, and for transport/server failures.
     pub async fn plays_page(
         &self,
         options: StreamPlaysOptions,
@@ -392,7 +390,8 @@ Leave out to_time for a range until now"
         let format = format.as_str();
         let fields = options.fields(Some(format))?;
         let url = format!("{}/getStreamReport/", self.inner.api_base);
-        let resp = request(self.inner, "getStreamReport", &url, || {
+        let policy = self.inner.read_policy();
+        let resp = request(self.inner, "getStreamReport", &url, policy, || {
             let http = &self.inner.http;
             http.post_form_for_file(&url, &fields, REPORT_TIMEOUT)
         })
@@ -508,33 +507,13 @@ async fn request_json(
     timeout: Duration,
 ) -> Result<Value, AudDError> {
     let url = format!("{}/{method}/", inner.api_base);
-    let resp = request(inner, method, &url, || {
+    let resp = request(inner, method, &url, inner.read_policy(), || {
         inner.http.post_form(&url, fields, None, Some(timeout))
     })
     .await?;
     let mut body = decode_or_raise(resp, false)?;
     let result = body.get_mut("result").map(Value::take);
     Ok(result.unwrap_or_default())
-}
-
-/// Send a request, again if it fails, and emit its events.
-async fn request<R, Fut>(
-    inner: &AudDInner,
-    method: &str,
-    url: &str,
-    attempt: impl FnMut() -> Fut + Send,
-) -> Result<R, AudDError>
-where
-    R: AsRef<HttpResponse>,
-    Fut: Future<Output = Result<R, AudDError>> + Send,
-{
-    let started = inner.emit_request(method, url);
-    let resp = retry_async(attempt, inner.read_policy()).await;
-    match &resp {
-        Ok(resp) => inner.emit_response(method, url, started, resp.as_ref()),
-        Err(e) => inner.emit_exception(method, url, started, e),
-    }
-    resp
 }
 
 /// The error for an answer that should have been a file.

@@ -1,6 +1,7 @@
 //! Public `AudD` client and its builder.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
@@ -10,7 +11,7 @@ use serde_json::Value;
 
 use crate::advanced::Advanced;
 use crate::custom_catalog::CustomCatalog;
-use crate::errors::{raise_from_error_response, AudDError};
+use crate::errors::{raise_from_error_response, AudDError, ErrorKind};
 use crate::http::{HttpClient, HttpResponse, TimeoutProfile};
 use crate::models::{lenient_list, EnterpriseChunkResult, EnterpriseMatch, RecognitionResult};
 use crate::retry::{retry_async, RetryClass, RetryPolicy};
@@ -73,6 +74,7 @@ pub type OnEventHook = Arc<dyn Fn(&AudDEvent) + Send + Sync + 'static>;
 const API_BASE: &str = "https://api.audd.io";
 const ENTERPRISE_BASE: &str = "https://enterprise.audd.io";
 const HTTP_CLIENT_ERROR_FLOOR: u16 = 400;
+const HTTP_TOO_LARGE: u16 = 413;
 const DEPRECATED_PARAMS_CODE: i32 = 51;
 
 /// Environment variable consulted when an api_token is not passed explicitly.
@@ -802,11 +804,15 @@ fn build_enterprise_fields(
 
 fn decode_recognize(resp: HttpResponse) -> Result<Option<RecognitionResult>, AudDError> {
     let body = decode_or_raise(resp, /* custom_catalog_context = */ false)?;
-    let result = body.get("result").cloned().unwrap_or(Value::Null);
+    let result = match body.get("result") {
+        // A list has all the matches in a custom catalog (`all=true`): the first one counts.
+        Some(Value::Array(matches)) => matches.first(),
+        result => result,
+    };
     // `null` means no match; so does any other non-object `result`.
-    if !result.is_object() {
+    let Some(result) = result.filter(|r| r.is_object()) else {
         return Ok(None);
-    }
+    };
     let rr: RecognitionResult =
         serde_json::from_value(result.clone()).map_err(|e| AudDError::Serialization {
             message: format!("could not parse recognize result: {e}"),
@@ -832,6 +838,27 @@ fn decode_enterprise(resp: HttpResponse) -> Result<Vec<EnterpriseMatch>, AudDErr
     Ok(out)
 }
 
+/// Send a request, again if it fails, and emit its events.
+pub(crate) async fn request<R, Fut>(
+    inner: &AudDInner,
+    method: &str,
+    url: &str,
+    policy: RetryPolicy,
+    attempt: impl FnMut() -> Fut + Send,
+) -> Result<R, AudDError>
+where
+    R: AsRef<HttpResponse>,
+    Fut: Future<Output = Result<R, AudDError>> + Send,
+{
+    let started = inner.emit_request(method, url);
+    let resp = retry_async(attempt, policy).await;
+    match &resp {
+        Ok(resp) => inner.emit_response(method, url, started, resp.as_ref()),
+        Err(e) => inner.emit_exception(method, url, started, e),
+    }
+    resp
+}
+
 /// Inspect a response and either return its body or raise the appropriate
 /// typed error.
 pub(crate) fn decode_or_raise(
@@ -846,6 +873,21 @@ pub(crate) fn decode_or_raise(
     } = resp;
 
     let Some(mut body) = json_body else {
+        if custom_catalog_context && http_status == HTTP_TOO_LARGE {
+            let message = "HTTP 413: the file is too large to upload. \
+                Pass its URL instead, and our server downloads it";
+            return Err(AudDError::Api {
+                code: 0,
+                message: message.to_string(),
+                kind: ErrorKind::InvalidAudio,
+                http_status,
+                request_id,
+                requested_params: HashMap::new(),
+                request_method: None,
+                branded_message: None,
+                raw_response: Value::Null,
+            });
+        }
         if http_status >= HTTP_CLIENT_ERROR_FLOOR {
             return Err(AudDError::Server {
                 http_status,

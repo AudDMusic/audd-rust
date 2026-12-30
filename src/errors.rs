@@ -18,13 +18,13 @@ pub enum ErrorKind {
     Quota,
     /// Codes 904, 905 — endpoint not available with this token's plan.
     Subscription,
-    /// Code 904 raised from `custom_catalog.*` specifically — overridden message.
+    /// Codes 904, 905 raised from `custom_catalog.*` specifically — overridden message.
     CustomCatalogAccess,
     /// Codes 50, 51, 600/601/602, 612, 700/701/702, 906 — caller's input was bad.
     InvalidRequest,
     /// Codes 300, 400, 500 — caller's audio file is the problem.
     InvalidAudio,
-    /// Codes 611, 613 (and HTTP 429) — rate limit hit.
+    /// Codes 611, 613, 614 (and HTTP 429) — rate limit hit.
     RateLimit,
     /// Code 610 — stream-slot subscription limit exhausted.
     StreamLimit,
@@ -49,7 +49,7 @@ impl ErrorKind {
             50 | 51 | 600 | 601 | 602 | 612 | 700 | 701 | 702 | 906 => Self::InvalidRequest,
             300 | 400 | 500 => Self::InvalidAudio,
             610 => Self::StreamLimit,
-            611 | 613 => Self::RateLimit,
+            611 | 613 | 614 => Self::RateLimit,
             907 => Self::NotReleased,
             19 | 31337 => Self::Blocked,
             20 => Self::NeedsUpdate,
@@ -397,7 +397,7 @@ fn branded_message(result: Option<&Value>) -> Option<String> {
 
 fn custom_catalog_message(server_message: &str) -> String {
     format!(
-        "Adding songs to your custom catalog requires enterprise access that isn't \
+        "Using a custom catalog requires enterprise access that isn't \
 enabled on your account.\n\n\
 Note: the custom-catalog endpoint is for adding songs to your private \
 fingerprint database, not for music recognition. If you intended to \
@@ -446,6 +446,7 @@ mod tests {
         assert_eq!(ErrorKind::from_code(611), ErrorKind::RateLimit);
         assert_eq!(ErrorKind::from_code(612), ErrorKind::InvalidRequest);
         assert_eq!(ErrorKind::from_code(613), ErrorKind::RateLimit);
+        assert_eq!(ErrorKind::from_code(614), ErrorKind::RateLimit);
         assert_eq!(ErrorKind::from_code(907), ErrorKind::NotReleased);
         assert_eq!(ErrorKind::from_code(19), ErrorKind::Blocked);
         assert_eq!(ErrorKind::from_code(31337), ErrorKind::Blocked);

@@ -69,10 +69,10 @@ pub use longpoll::{LongpollConsumer, LongpollConsumerBuilder, LongpollIterateOpt
 #[allow(deprecated)]
 pub use models::NapsterMetadata;
 pub use models::{
-    AppleMusicMetadata, CallbackEvent, DeezerMetadata, EnterpriseChunkResult, EnterpriseMatch,
-    LyricsResult, MusicBrainzEntry, RecognitionMatch, RecognitionResult, SpotifyMetadata, Stream,
-    StreamCallbackMatch, StreamCallbackNotification, StreamCallbackSong, StreamPlay,
-    StreamPlaysPage, StreamReportFile, StreamReportRow, StreamingProvider,
+    AppleMusicMetadata, CallbackEvent, CatalogSong, DeezerMetadata, EnterpriseChunkResult,
+    EnterpriseMatch, LyricsResult, MusicBrainzEntry, RecognitionMatch, RecognitionResult,
+    SpotifyMetadata, Stream, StreamCallbackMatch, StreamCallbackNotification, StreamCallbackSong,
+    StreamPlay, StreamPlaysPage, StreamReportFile, StreamReportRow, StreamingProvider,
 };
 pub use plays::{
     StreamPlays, StreamPlaysOptions, StreamPlaysOrder, StreamReportFormat, StreamReportOptions,

@@ -1322,6 +1322,28 @@ pub struct StreamReportRow {
     pub extras: HashMap<String, Value>,
 }
 
+/// A song in your custom catalog, from [`CustomCatalog::list`](crate::CustomCatalog::list).
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct CatalogSong {
+    /// The ID that you added the song with.
+    #[serde(
+        default,
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub audio_id: Option<i64>,
+    /// How long the song is, in milliseconds.
+    #[serde(
+        default,
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub duration_ms: Option<i64>,
+    /// Any other fields that the API returned for the song.
+    #[serde(flatten)]
+    pub extras: HashMap<String, Value>,
+}
+
 /// An airplay report as a CSV or Excel file, from
 /// [`Streams::report_file`](crate::Streams::report_file).
 #[derive(Clone, PartialEq, Eq)]

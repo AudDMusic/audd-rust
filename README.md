@@ -341,7 +341,8 @@ loop {
 > **The custom-catalog endpoint is not how you submit audio for recognition.**
 > For recognition, use [`AudD::recognize`] or [`AudD::recognize_enterprise`]. The custom-catalog
 > endpoint adds songs to your private fingerprint database for *your* account, and requires
-> separate access — contact api@audd.io if you need it.
+> separate access — contact api@audd.io if you need it. With this access, `recognize` searches
+> your songs instead of our music database.
 
 ```rust
 audd.custom_catalog().add(42, "https://my.song.mp3").await?;

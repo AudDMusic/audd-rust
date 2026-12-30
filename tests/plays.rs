@@ -420,7 +420,7 @@ fn plays_and_rows_can_be_saved_as_json() {
 
 #[tokio::test]
 async fn errors_are_the_same_as_for_other_calls() {
-    let too_long = "from `from_time` to `to_time` can be at most 92 days.";
+    let too_long = "from `from_time` to `to_time` can be at most 93 days.";
     let answers = || {
         vec![
             failure(612, too_long),

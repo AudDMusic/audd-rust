@@ -9,14 +9,14 @@ use crate::http::HttpResponse;
 /// Determines which conditions are retryable for a given endpoint.
 ///
 /// * `Read` — idempotent reads (`streams.list`, `streams.get_callback_url`,
-///   `streams.plays`, `streams.report`, etc.): retry on 408/429/5xx + any
-///   connection error.
+///   `streams.plays`, `streams.report`, `custom_catalog.list`, etc.): retry on
+///   408/429/5xx + any connection error.
 /// * `Recognition` — `recognize`, `recognize_enterprise`, `advanced.find_lyrics`,
 ///   `advanced.raw_request`: retry on pre-upload connection failures + 5xx.
 ///   Do NOT retry on read-timeout-after-upload (cost protection).
 /// * `Mutating` — `streams.set_callback_url`, `streams.add`, `streams.delete`,
-///   etc.: retry only on pre-upload connection failures. Do NOT retry 5xx
-///   (the side effect may have happened).
+///   `custom_catalog.delete`, etc.: retry only on pre-upload connection
+///   failures. Do NOT retry 5xx (the side effect may have happened).
 ///
 /// `custom_catalog.add` is sent once and never retried automatically.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
