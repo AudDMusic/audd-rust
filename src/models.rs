@@ -921,7 +921,8 @@ pub struct EnterpriseMatch {
     pub start_seconds: Option<f64>,
     /// Where the match ends in the user's file, in seconds: the chunk's
     /// `offset` plus the fragment-relative `end_offset`. Computed by the SDK
-    /// (not a wire field). `None` when the chunk carries no parseable offset.
+    /// (not a wire field). `None` when the chunk carries no parseable offset or
+    /// the match has no `end_offset`.
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub end_seconds: Option<f64>,
     /// Forward-compat.
@@ -1019,7 +1020,8 @@ impl EnterpriseChunkResult {
     /// [`EnterpriseMatch::end_seconds`] from this chunk's `offset` (the
     /// chunk's position in the user's file) plus the song's fragment-relative
     /// `start_offset` / `end_offset` (milliseconds). Leaves them `None` when
-    /// the chunk's offset is absent or unparseable.
+    /// the chunk's offset is absent or unparseable. Without an `end_offset`,
+    /// the end is unknown.
     pub(crate) fn anchor_song_offsets(&mut self) {
         let Some(base) = offset_to_seconds(Some(self.offset.as_str())) else {
             return;
@@ -1032,7 +1034,8 @@ impl EnterpriseChunkResult {
         #[allow(clippy::cast_precision_loss)]
         for s in &mut self.songs {
             s.start_seconds = Some((base_ms + s.start_offset.unwrap_or(0) as f64) / 1000.0);
-            s.end_seconds = Some((base_ms + s.end_offset.unwrap_or(0) as f64) / 1000.0);
+            let end = s.end_offset.filter(|&end| end != 0);
+            s.end_seconds = end.map(|end| (base_ms + end as f64) / 1000.0);
         }
     }
 }

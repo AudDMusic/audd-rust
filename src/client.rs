@@ -1137,6 +1137,28 @@ mod tests {
         assert_eq!(v[0].end_seconds, Some(33.98));
     }
 
+    // A match from a custom catalog can come without an end_offset. An end of
+    // 0 would be before the start.
+    #[test]
+    #[allow(clippy::float_cmp)]
+    fn without_an_end_offset_the_end_is_unknown() {
+        let body = json!({
+            "status": "success",
+            "result": [
+                {"offset": "00:24", "songs": [
+                    {"audio_id": 7, "start_offset": 1},
+                    {"audio_id": 8, "start_offset": 1, "end_offset": 0}
+                ]}
+            ]
+        });
+        let v = decode_enterprise(resp_ok(body)).unwrap();
+        assert_eq!(v.len(), 2);
+        for m in &v {
+            assert_eq!(m.start_seconds, Some(24.001));
+            assert_eq!(m.end_seconds, None);
+        }
+    }
+
     #[test]
     fn enterprise_decode() {
         let body = json!({
